@@ -298,13 +298,15 @@ export function renderAsciiTreeFromPaths(paths: string[]): string {
     [key: string]: TreeNode
   }
 
-  const root: TreeNode = {}
+  // ⚠️ INVARIANT: Use null-prototype nodes so path segments like "__proto__" or
+  // "constructor" cannot pollute Object.prototype or be dropped from the Context Map.
+  const root: TreeNode = Object.create(null) as TreeNode
   const sorted = [...paths].map(normalizeRelPath).sort((a, b) => a.localeCompare(b))
   for (const p of sorted) {
     let current = root
     for (const seg of p.split('/')) {
       if (!seg) continue
-      if (!current[seg]) current[seg] = {}
+      if (!current[seg]) current[seg] = Object.create(null) as TreeNode
       current = current[seg]
     }
   }

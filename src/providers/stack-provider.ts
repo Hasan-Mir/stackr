@@ -16,7 +16,11 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
   private disposables: vscode.Disposable[] = []
 
   private _cachedTree: StackTreeItem[] | undefined
+  private _rebuildPromise: Promise<StackTreeItem[]> | undefined
   private _treeDirty = true
+  // Monotonic counter incremented whenever the tree is dirtied so rebuildTreeCache()
+  // detects invalidations arriving mid-await and rebuilds instead of caching stale/empty output.
+  private _treeVersion = 0
   private _showPinnedOnly = false
   private _largeFileThreshold = 5000
 
@@ -68,14 +72,14 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
   public togglePinnedOnly(): boolean {
     this._showPinnedOnly = !this._showPinnedOnly
     this.contextKeyService.updatePinnedFilter(this._showPinnedOnly)
-    this._treeDirty = true
+    this.markTreeDirty()
     this.triggerRefresh()
     return this._showPinnedOnly
   }
 
   public resort(): void {
     if (this.hasActiveFilters) {
-      this._treeDirty = true
+      this.markTreeDirty()
       this.triggerRefresh()
       return
     }
@@ -88,11 +92,20 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
 
   public getFiles(): StagedFile[] {
     const raw = this.trackManager.getActiveTrack().files
-    return this._showPinnedOnly ? raw.filter((f) => f.isPinned) : raw
+    // Always return a shallow copy so async callers (copy-and-clear, partitionAccessibleFiles)
+    // hold a stable snapshot unaffected by concurrent track.files.push() mutations.
+    return this._showPinnedOnly ? raw.filter((f) => f.isPinned) : [...raw]
   }
 
   public getStackItem(uri: vscode.Uri): StackTreeItem | undefined {
     return this._cachedTree ? this.findRecursive(this._cachedTree, uri.toString()) : undefined
+  }
+
+  public async getOrBuildStackItem(uri: vscode.Uri): Promise<StackTreeItem | undefined> {
+    if (this.shouldRebuildTree()) {
+      await this.rebuildTreeCache()
+    }
+    return this.getStackItem(uri)
   }
 
   public hasTrackedPath(uri: vscode.Uri): boolean {
@@ -148,7 +161,7 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
       this.postBuildUpdates(this._cachedTree)
       this._onDidChangeTreeData.fire()
     } else {
-      this._treeDirty = true
+      this.markTreeDirty()
       this.triggerRefresh()
     }
 
@@ -163,7 +176,7 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
       this._cachedTree = await this.treeBuilder.patch([], files)
       this.handlePostPatchUpdate()
     } else {
-      this._treeDirty = true
+      this.markTreeDirty()
       this.triggerRefresh()
     }
 
@@ -173,20 +186,24 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
   public clear(): void {
     this.trackManager.clearActive()
     this.treeBuilder.reset()
-    this._treeDirty = true
+    this.markTreeDirty()
     this.triggerRefresh()
   }
 
   public async forceRefresh(): Promise<void> {
     const files = this.trackManager.getActiveTrack().files
     files.forEach((f) => (f.stats = undefined))
-    this._treeDirty = true
+    this.markTreeDirty()
     this.triggerRefresh()
     this.triggerEnrichment()
   }
 
   public async reScanFileSystem(): Promise<void> {
-    const currentFiles = this.getFiles()
+    // Always compare against the full active track (not the filtered view) so unpinned
+    // files are not misreported as "new" when the Pinned Only filter is active.
+    const targetTrack = this.trackManager.getActiveTrack()
+    const targetTrackId = targetTrack.id
+    const currentFiles = [...targetTrack.files]
     if (currentFiles.length === 0) return this.forceRefresh()
 
     await vscode.window.withProgress(
@@ -200,13 +217,15 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
 
         const foundUris = await syncFilesWithFileSystem(filesToVerify, foldersToRescan, this.ignoreManager, token)
 
-        if (token.isCancellationRequested) return
+        // Abort if the user switched tracks mid-scan so discovered files are not staged into another track.
+        if (token.isCancellationRequested || this.trackManager.getActiveTrack().id !== targetTrackId) return
 
-        const currentSet = new Set(currentFiles.map((f) => f.uri.toString()))
+        const liveFiles = this.trackManager.getActiveTrack().files
+        const currentSet = new Set(liveFiles.map((f) => f.uri.toString()))
         const newUris = foundUris.filter((uri) => !currentSet.has(uri.toString()))
 
         if (newUris.length > 0) {
-          this.addFiles(newUris, true)
+          await this.addFiles(newUris, true)
           vscode.window.setStatusBarMessage(`Found ${newUris.length} new files.`, 3000)
         } else {
           vscode.window.setStatusBarMessage('No new files found.', 3000)
@@ -246,6 +265,11 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
     }
   }
 
+  private markTreeDirty(): void {
+    this._treeDirty = true
+    this._treeVersion++
+  }
+
   private shouldRebuildTree(): boolean {
     return this._treeDirty || !this._cachedTree
   }
@@ -282,23 +306,47 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
     this.checkUnstagedOpenFiles()
   }
 
-  private async rebuildTreeCache(): Promise<StackTreeItem[]> {
-    const rebuildStart = Date.now()
-    const files = this.getFiles()
-
-    this.contextKeyService.updateStackState(this.trackManager.getActiveTrack().files)
-
-    if (files.length === 0) {
-      return this.handleEmptyTree()
+  private rebuildTreeCache(): Promise<StackTreeItem[]> {
+    if (this._rebuildPromise) {
+      return this._rebuildPromise
     }
 
-    this._cachedTree = await this.executeTreeBuild(files)
-    this._treeDirty = false
+    this._rebuildPromise = (async () => {
+      try {
+        while (true) {
+          const buildVersion = this._treeVersion
+          const rebuildStart = Date.now()
+          const files = this.getFiles()
 
-    const totalRebuildTime = Date.now() - rebuildStart
-    Logger.debug(`Tree rebuild completed in ${totalRebuildTime}ms (${files.length} files)`)
+          this.contextKeyService.updateStackState(this.trackManager.getActiveTrack().files)
 
-    return this._cachedTree
+          if (files.length === 0) {
+            const emptyTree = this.handleEmptyTree()
+            if (buildVersion === this._treeVersion) {
+              return emptyTree
+            }
+            continue
+          }
+
+          const tree = await this.executeTreeBuild(files)
+          if (buildVersion !== this._treeVersion) {
+            continue
+          }
+
+          this._cachedTree = tree
+          this._treeDirty = false
+
+          const totalRebuildTime = Date.now() - rebuildStart
+          Logger.debug(`Tree rebuild completed in ${totalRebuildTime}ms (${files.length} files)`)
+
+          return this._cachedTree
+        }
+      } finally {
+        this._rebuildPromise = undefined
+      }
+    })()
+
+    return this._rebuildPromise
   }
 
   private async executeTreeBuild(files: StagedFile[]): Promise<StackTreeItem[]> {
@@ -335,29 +383,31 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
   }
 
   private registerListeners(): void {
-    this.trackManager.onDidChangeTrack(() => {
-      this._cachedTree = undefined
-      this._treeDirty = true
-      this.treeBuilder.reset()
-      this.triggerRefresh()
-      this.triggerEnrichment()
-    })
+    this.disposables.push(
+      this.trackManager.onDidChangeTrack(() => {
+        this._cachedTree = undefined
+        this.markTreeDirty()
+        this.treeBuilder.reset()
+        this.triggerRefresh()
+        this.triggerEnrichment()
+      }),
 
-    this.tokenAggregator.onDidChange(() => {
-      this.treeBuilder.recalculateAllStats()
-      if (this.treeBuilder.sortOrder === 'tokensDesc') {
-        this.treeBuilder.resort()
-      }
-      this._onDidChangeTreeData.fire()
-    })
+      this.tokenAggregator.onDidChange(() => {
+        this.treeBuilder.recalculateAllStats()
+        if (this.treeBuilder.sortOrder === 'tokensDesc') {
+          this.treeBuilder.resort()
+        }
+        this._onDidChangeTreeData.fire()
+      }),
 
-    this.analysisEngine.onDidUpdateStats(() => {
-      this.treeBuilder.recalculateAllStats()
-      if (this.treeBuilder.sortOrder === 'tokensDesc') {
-        this.treeBuilder.resort()
-      }
-      this._onDidChangeTreeData.fire()
-    })
+      this.analysisEngine.onDidUpdateStats(() => {
+        this.treeBuilder.recalculateAllStats()
+        if (this.treeBuilder.sortOrder === 'tokensDesc') {
+          this.treeBuilder.resort()
+        }
+        this._onDidChangeTreeData.fire()
+      }),
+    )
 
     this.disposables.push(vscode.workspace.onDidChangeConfiguration((e) => this.handleConfigChange(e)))
     this.disposables.push(vscode.window.onDidChangeActiveTextEditor(() => this.refreshSmartVisibility()))
@@ -375,7 +425,7 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
       if (e.affectsConfiguration('aiContextStacker.storageMode')) {
         void this.trackManager.flushSaveNow()
       }
-      this._treeDirty = true
+      this.markTreeDirty()
       this.triggerRefresh()
     }
   }
@@ -424,7 +474,10 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
 
     outerLoop: for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
-        if (tab.input instanceof vscode.TabInputText) {
+        if (
+          tab.input instanceof vscode.TabInputText &&
+          (tab.input.uri.scheme === 'file' || tab.input.uri.scheme === 'vscode-remote')
+        ) {
           if (!stagedSet.has(tab.input.uri.toString())) {
             hasUnstaged = true
             break outerLoop
@@ -443,7 +496,7 @@ export class StackProvider implements vscode.TreeDataProvider<StackTreeItem>, vs
   private handlePostPatchUpdate(): void {
     if (this._cachedTree && this._cachedTree.length === 0) {
       this._cachedTree = undefined
-      this._treeDirty = true
+      this.markTreeDirty()
       this.triggerRefresh()
     } else if (this._cachedTree) {
       this.postBuildUpdates(this._cachedTree)

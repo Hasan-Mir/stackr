@@ -49,13 +49,18 @@ export class PreviewWebview {
   }
 
   public static revive(panel: vscode.WebviewPanel, extUri: vscode.Uri, provider: StackProvider): void {
+    if (PreviewWebview.currentPanel) {
+      PreviewWebview.currentPanel.dispose()
+    }
     PreviewWebview.currentPanel = new PreviewWebview(panel, extUri, provider)
   }
 
   public dispose(): void {
     if (this._isDisposed) return
     this._isDisposed = true
-    PreviewWebview.currentPanel = undefined
+    if (PreviewWebview.currentPanel === this) {
+      PreviewWebview.currentPanel = undefined
+    }
     if (this._updateTimeout) clearTimeout(this._updateTimeout)
     this._panel.dispose()
     while (this._disposables.length) {

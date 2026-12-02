@@ -128,10 +128,11 @@ export async function getMultiSelectedEditorTabUris(anchor: vscode.Uri): Promise
     return []
   }
 
-  const previousClipboard = await vscode.env.clipboard.readText()
+  let previousClipboard: string | undefined
   const sentinel = `__stackr_tab_selection_${Date.now()}_${Math.random()}__`
 
   try {
+    previousClipboard = await vscode.env.clipboard.readText()
     await vscode.env.clipboard.writeText(sentinel)
     await vscode.commands.executeCommand('copyFilePath', anchor)
 
@@ -142,10 +143,12 @@ export async function getMultiSelectedEditorTabUris(anchor: vscode.Uri): Promise
   } catch {
     return []
   } finally {
-    try {
-      await vscode.env.clipboard.writeText(previousClipboard)
-    } catch {
-      // Clipboard restoration is best-effort.
+    if (previousClipboard !== undefined) {
+      try {
+        await vscode.env.clipboard.writeText(previousClipboard)
+      } catch {
+        // Clipboard restoration is best-effort.
+      }
     }
   }
 }

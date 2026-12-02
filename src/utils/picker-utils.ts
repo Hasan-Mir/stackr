@@ -4,6 +4,7 @@ let activePicker: vscode.QuickPick<any> | undefined
 let globalPickerCommands: vscode.Disposable | undefined
 
 const CONTEXT_KEY = 'aiStackerPickerVisible'
+const MULTI_SELECT_CONTEXT_KEY = 'aiStackerPickerMultiSelect'
 const CMD_TOGGLE = 'aiContextStacker.internalToggle'
 const CMD_SELECT_ALL = 'aiContextStacker.internalSelectAll'
 const CMD_NEXT = 'aiContextStacker.internalNext'
@@ -12,6 +13,9 @@ const CMD_PREV = 'aiContextStacker.internalPrev'
 export function attachPickerToggle<T extends vscode.QuickPickItem>(picker: vscode.QuickPick<T>): vscode.Disposable {
   activePicker = picker
   void vscode.commands.executeCommand('setContext', CONTEXT_KEY, true)
+  // Gate Ctrl+Space and Ctrl/Cmd+A on multi-select pickers so single-select QuickPicks
+  // keep native input text selection.
+  void vscode.commands.executeCommand('setContext', MULTI_SELECT_CONTEXT_KEY, Boolean(picker.canSelectMany))
 
   if (!globalPickerCommands) {
     globalPickerCommands = vscode.Disposable.from(
@@ -34,6 +38,7 @@ export function attachPickerToggle<T extends vscode.QuickPickItem>(picker: vscod
     if (activePicker === picker) {
       activePicker = undefined
       void vscode.commands.executeCommand('setContext', CONTEXT_KEY, false)
+      void vscode.commands.executeCommand('setContext', MULTI_SELECT_CONTEXT_KEY, false)
     }
   }
 
@@ -42,7 +47,14 @@ export function attachPickerToggle<T extends vscode.QuickPickItem>(picker: vscod
   return vscode.Disposable.from(hideListener)
 }
 
+export function disposePickerCommands(): void {
+  globalPickerCommands?.dispose()
+  globalPickerCommands = undefined
+  activePicker = undefined
+}
+
 function handleToggle<T extends vscode.QuickPickItem>(picker: vscode.QuickPick<T>): void {
+  if (!picker.canSelectMany) return
   const activeItems = picker.activeItems
   if (activeItems.length === 0) return
 
@@ -61,6 +73,7 @@ function handleToggle<T extends vscode.QuickPickItem>(picker: vscode.QuickPick<T
 }
 
 function handleSelectAll<T extends vscode.QuickPickItem>(picker: vscode.QuickPick<T>): void {
+  if (!picker.canSelectMany) return
   const allItems = picker.items.filter((item) => item.kind !== vscode.QuickPickItemKind.Separator)
   const query = picker.value.trim().toLowerCase()
 

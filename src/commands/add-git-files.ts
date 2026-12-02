@@ -49,7 +49,11 @@ async function handleAddGitStatusFiles(provider: StackProvider, mode: 'all' | 's
     }
     foundGitRepo = true
 
-    const stdout = await execGit(repoRoot, ['status', '--porcelain=v1', '-z'])
+    // Use -uall for "all" mode so newly created untracked directories expand to individual
+    // files instead of a single collapsed directory entry that categorizeTargets() skips.
+    const statusArgs =
+      mode === 'staged' ? ['status', '--porcelain=v1', '-z', '-uno'] : ['status', '--porcelain=v1', '-z', '-uall']
+    const stdout = await execGit(repoRoot, statusArgs)
     if (!stdout) {
       continue
     }
@@ -100,7 +104,7 @@ async function handleAddGitBranchDiffFiles(provider: StackProvider): Promise<voi
     branchOutput
       .split(/\r?\n/)
       .map((b) => b.trim())
-      .filter((b) => b.length > 0 && !b.endsWith('/HEAD')),
+      .filter((b) => b.length > 0 && !b.endsWith('/HEAD') && !b.startsWith('-')),
   )
 
   if (branches.length === 0) {
@@ -123,7 +127,7 @@ async function handleAddGitBranchDiffFiles(provider: StackProvider): Promise<voi
     const mergeBase = (await execGit(repoRoot, ['merge-base', selectedBranch, 'HEAD'])).trim()
     const diffTarget = mergeBase || selectedBranch
 
-    const diffStdout = await execGit(repoRoot, ['diff', '--name-only', '--diff-filter=ACMR', '-z', diffTarget])
+    const diffStdout = await execGit(repoRoot, ['diff', '--name-only', '--diff-filter=ACMR', '-z', diffTarget, '--'])
     for (const rel of parseGitNameOnlyZ(diffStdout)) {
       candidateUris.push(vscode.Uri.file(path.join(repoRoot, rel)))
     }

@@ -117,7 +117,9 @@ export class TrackProvider
     const fileMap = new Map<string, StagedFile>()
     for (const item of items) {
       for (const file of getDescendantFiles(item)) {
-        fileMap.set(file.uri.toString(), file)
+        if (file.uri.scheme !== 'ai-stack') {
+          fileMap.set(file.uri.toString(), file)
+        }
       }
     }
 
@@ -139,7 +141,7 @@ export class TrackProvider
     const isOnly = allTracks.length === 1
 
     if (isOnly) {
-      return 'contextTrack:active:only'
+      return 'contextTrack:active:only:first:last'
     }
 
     const index = allTracks.findIndex((t) => t.id === element.id)

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 
 import { StagedFile } from '../models'
-import { StackProvider } from '../providers'
+import { StackProvider, TrackManager } from '../providers'
 import { ErrorHandler } from '../utils'
 import { Command, CommandDependencies } from './types'
 
@@ -15,14 +15,16 @@ export function getClearAllCommands(deps: CommandDependencies): Command[] {
     {
       id: 'aiContextStacker.clearAll',
       execute: ErrorHandler.safeExecute('Clear All', async () => {
-        await handleClearAll(deps.services.stackProvider)
+        await handleClearAll(deps.services.stackProvider, deps.services.trackManager)
       }),
     },
   ]
 }
 
-async function handleClearAll(provider: StackProvider): Promise<void> {
-  const files = provider.getFiles()
+async function handleClearAll(provider: StackProvider, trackManager: TrackManager): Promise<void> {
+  // Inspect the full active track (not filtered getFiles()) so unpinned files can still
+  // be cleared while Pinned Only mode is active.
+  const files = trackManager.getActiveTrack().files
   const action = determineClearAction(files)
 
   if (action.type === 'empty' || action.type === 'allPinned') {

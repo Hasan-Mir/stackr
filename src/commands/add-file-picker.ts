@@ -42,22 +42,23 @@ async function processSelection(items: readonly FileQuickPickItem[], provider: S
   const uris = items.map((i) => i.uri)
 
   if (uris.length > 0) {
-    provider.addFiles(uris)
-    vscode.window.showInformationMessage(`Added ${uris.length} file(s) to context stack`)
+    const added = await provider.addFiles(uris)
+    if (added) {
+      void vscode.window.showInformationMessage(`Added ${uris.length} file(s) to context stack`)
+    }
   }
 }
 
 async function findUnstagedFiles(stackProvider: StackProvider, ignoreManager: IgnoreManager): Promise<vscode.Uri[]> {
-  const stagedFiles = stackProvider.getFiles()
-  const stagedFileIds = new Set(stagedFiles.map((f) => f.uri.toString()))
-
   const excludePatterns = await ignoreManager.getExcludePatterns()
   const allFiles = await vscode.workspace.findFiles('**/*', excludePatterns)
 
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
   allFiles.sort((a, b) => collator.compare(a.fsPath, b.fsPath))
 
-  return allFiles.filter((uri) => !stagedFileIds.has(uri.toString()))
+  // Check against the full active track (not getFiles()) so unpinned staged files are
+  // not listed as unstaged when the Pinned Only filter is enabled.
+  return allFiles.filter((uri) => !stackProvider.hasTrackedPath(uri))
 }
 
 function showFilePicker(files: vscode.Uri[]): Promise<readonly FileQuickPickItem[] | undefined> {

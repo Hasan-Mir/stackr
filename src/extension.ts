@@ -3,7 +3,7 @@ import * as vscode from 'vscode'
 import { registerAllCommands } from './commands'
 import { ServiceRegistry } from './services'
 import { PreviewWebview, PreviewWebviewSerializer, StackerStatusBar, ViewManager } from './ui'
-import { Logger } from './utils'
+import { disposePickerCommands, Logger } from './utils'
 
 export async function activate(context: vscode.ExtensionContext): Promise<ServiceRegistry> {
   ServiceRegistry.disposeExisting()
@@ -52,6 +52,7 @@ function registerCommands(context: vscode.ExtensionContext, services: ServiceReg
 }
 
 export function deactivate(): void {
+  disposePickerCommands()
   ServiceRegistry.disposeExisting()
   Logger.dispose()
 }

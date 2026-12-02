@@ -22,7 +22,13 @@ export class StackDragDropController implements vscode.TreeDragAndDropController
     dataTransfer: vscode.DataTransfer,
     token: vscode.CancellationToken,
   ): Promise<void> {
-    dataTransfer.set(StackDragDropController.INTERNAL_MIME_TYPE, new vscode.DataTransferItem(source))
+    // Exclude synthetic empty-state/no-match placeholder items from drag payloads so
+    // dropping onto another track cannot persist a ghost "ai-stack:" entry.
+    const draggable = source.filter((item) => item.type === 'folder' || item.uri.scheme !== 'ai-stack')
+    if (draggable.length === 0) {
+      return
+    }
+    dataTransfer.set(StackDragDropController.INTERNAL_MIME_TYPE, new vscode.DataTransferItem(draggable))
   }
 
   public async handleDrop(
@@ -42,11 +48,10 @@ export class StackDragDropController implements vscode.TreeDragAndDropController
 
       const { validUris, rejectedCount } = this.filterWorkspaceUris(uris)
 
-      if (rejectedCount > 0) {
-        void vscode.window.showInformationMessage(`Ignored ${rejectedCount} file(s) outside workspace.`)
-      }
-
       if (validUris.length > 0) {
+        if (rejectedCount > 0) {
+          void vscode.window.showInformationMessage(`Ignored ${rejectedCount} file(s) outside workspace.`)
+        }
         await this.processDroppedFiles(validUris, token)
       }
     } catch (error) {

@@ -17,6 +17,8 @@ export class TreeBuilder {
   private rootItems: StackTreeItem[] = []
   private workspaceRoots: vscode.WorkspaceFolder[] = []
   private _sortOrder: StackSortOrder = 'name'
+  // Monotonic counter incremented on reset() so a superseded buildAsync() aborts after yielding.
+  private _buildVersion = 0
   private readonly collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
   private readonly CHUNK_SIZE = 500
 
@@ -29,6 +31,7 @@ export class TreeBuilder {
   }
 
   public reset(): void {
+    this._buildVersion++
     this.folderMap.clear()
     this.parentMap.clear()
     this.rootItems = []
@@ -50,7 +53,11 @@ export class TreeBuilder {
 
   public async buildAsync(files: StagedFile[]): Promise<StackTreeItem[]> {
     this.reset()
-    await this.processFileBatch(files)
+    const version = this._buildVersion
+    await this.processFileBatch(files, version)
+    if (version !== this._buildVersion) {
+      return this.rootItems
+    }
     this.recalculateAllStats()
     this.propagatePinState(this.rootItems)
     this.sortRecursive(this.rootItems)
@@ -87,8 +94,11 @@ export class TreeBuilder {
     this.calculateNodeStats(this.rootItems)
   }
 
-  private async processFileBatch(files: StagedFile[]): Promise<void> {
+  private async processFileBatch(files: StagedFile[], version: number): Promise<void> {
     for (let i = 0; i < files.length; i += this.CHUNK_SIZE) {
+      if (version !== this._buildVersion) {
+        return
+      }
       const chunk = files.slice(i, i + this.CHUNK_SIZE)
       chunk.forEach((file) => this.insertFile(file))
       if (files.length > this.CHUNK_SIZE) {
@@ -283,7 +293,17 @@ export class TreeBuilder {
 
   private createFolderNode(name: string, relativePath: string, refUri: vscode.Uri): StagedFolder {
     const root = vscode.workspace.getWorkspaceFolder(refUri)
-    const resourceUri = root ? vscode.Uri.joinPath(root.uri, relativePath) : refUri
+    let resourceUri = refUri
+    if (root) {
+      // In multi-root workspaces, asRelativePath(..., true) prefixes relativePath with
+      // "<root.name>/", so strip that prefix before joining onto root.uri to avoid doubling it.
+      if (this.workspaceRoots.length > 1 && (relativePath === root.name || relativePath.startsWith(`${root.name}/`))) {
+        const subPath = relativePath.slice(root.name.length).replace(/^\/+/, '')
+        resourceUri = subPath ? vscode.Uri.joinPath(root.uri, subPath) : root.uri
+      } else {
+        resourceUri = vscode.Uri.joinPath(root.uri, relativePath)
+      }
+    }
 
     return {
       type: 'folder',

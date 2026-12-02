@@ -1,6 +1,7 @@
 import { TextDecoder } from 'util'
 import * as vscode from 'vscode'
 
+import { FALLBACK_EXCLUDE_PATTERNS } from '../constants'
 import { IgnoreParser } from '../services'
 import { Logger } from '../utils'
 
@@ -28,12 +29,12 @@ export class IgnoreManager implements vscode.Disposable {
 
   private async refreshPatterns(): Promise<void> {
     try {
-      const [gitIgnoreContent, userSettings] = await Promise.all([
+      const [gitIgnoreContent, { excludes, defaultExcludes }] = await Promise.all([
         this.readGitIgnoreContent(),
         Promise.resolve(this.getUserSettings()),
       ])
 
-      this._cachedPatterns = IgnoreParser.generatePatternString(gitIgnoreContent, userSettings)
+      this._cachedPatterns = IgnoreParser.generatePatternString(gitIgnoreContent, excludes, defaultExcludes)
     } catch (error) {
       Logger.error('IgnoreManager: Failed to generate patterns', error as Error)
       this._cachedPatterns = IgnoreParser.DEFAULT_EXCLUDES
@@ -54,9 +55,12 @@ export class IgnoreManager implements vscode.Disposable {
     }
   }
 
-  private getUserSettings(): string[] {
+  private getUserSettings(): { excludes: string[]; defaultExcludes: string[] } {
     const config = vscode.workspace.getConfiguration('aiContextStacker')
-    return config.get<string[]>('excludes', [])
+    return {
+      excludes: config.get<string[]>('excludes', []),
+      defaultExcludes: config.get<string[]>('defaultExcludes', FALLBACK_EXCLUDE_PATTERNS),
+    }
   }
 
   private initSafeWatchers(): void {
@@ -67,7 +71,10 @@ export class IgnoreManager implements vscode.Disposable {
 
   private watchConfigurationChanges(): void {
     const disposable = vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('aiContextStacker.excludes')) {
+      if (
+        e.affectsConfiguration('aiContextStacker.excludes') ||
+        e.affectsConfiguration('aiContextStacker.defaultExcludes')
+      ) {
         this.invalidateCache()
       }
     })

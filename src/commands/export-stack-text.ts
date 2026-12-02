@@ -19,12 +19,19 @@ interface ExportPresetPickItem extends vscode.QuickPickItem {
   preset: ExportPreset
 }
 
+function isExportPreset(value: unknown): value is ExportPreset {
+  return value === 'all' || value === 'sourceOnly' || value === 'splitChunks'
+}
+
 export function getExportStackTextCommands(deps: CommandDependencies): Command[] {
   return [
     {
       id: 'aiContextStacker.exportStackText',
-      execute: ErrorHandler.safeExecute('Export Stack as Text', async (initialPreset?: ExportPreset) => {
-        await handleExportStackText(deps.services.stackProvider, initialPreset)
+      execute: ErrorHandler.safeExecute('Export Stack as Text', async (initialPreset?: unknown) => {
+        await handleExportStackText(
+          deps.services.stackProvider,
+          isExportPreset(initialPreset) ? initialPreset : undefined,
+        )
       }),
     },
   ]
@@ -141,8 +148,9 @@ async function runTextExport(provider: StackProvider, saveUri: vscode.Uri, prese
       }
 
       const encoder = new TextEncoder()
-      const dirUri = vscode.Uri.file(path.dirname(saveUri.fsPath))
-      const baseName = path.basename(saveUri.fsPath)
+      // Use Uri.joinPath(saveUri, '..') instead of Uri.file(dirname) to preserve remote URI schemes/authorities.
+      const dirUri = vscode.Uri.joinPath(saveUri, '..')
+      const baseName = path.posix.basename(saveUri.path) || path.basename(saveUri.fsPath)
       const writtenNames: string[] = []
       const oversizedFiles: string[] = []
 

@@ -26,18 +26,23 @@ export function getRemoveFileCommands(deps: CommandDependencies): Command[] {
         }
 
         const filesToRemove = resolveFilesToRemove(targets)
-        deps.services.stackProvider.removeFiles(filesToRemove)
-
-        if (filesToRemove.length > 0) {
-          vscode.window.setStatusBarMessage(`Removed ${filesToRemove.length} files.`, 2000)
+        if (filesToRemove.length === 0) {
+          return
         }
+
+        deps.services.stackProvider.removeFiles(filesToRemove)
+        vscode.window.setStatusBarMessage(`Removed ${filesToRemove.length} files.`, 2000)
       },
     },
     {
       id: 'aiContextStacker.removeMissingFiles',
       execute: ErrorHandler.safeExecute('Remove Missing Files', async () => {
-        const provider = deps.services.stackProvider
-        const files = provider.getFiles()
+        const { stackProvider: provider, trackManager } = deps.services
+        // Inspect the full active track (not filtered getFiles()) so deleted unpinned files
+        // are still detected and cleaned up while Pinned Only mode is active.
+        const targetTrack = trackManager.getActiveTrack()
+        const targetTrackId = targetTrack.id
+        const files = [...targetTrack.files]
         if (files.length === 0) {
           void vscode.window.showInformationMessage('Context stack is empty.')
           return
@@ -51,7 +56,7 @@ export function getRemoveFileCommands(deps: CommandDependencies): Command[] {
           },
           async (_, token) => {
             const { missing } = await partitionAccessibleFiles(files, { token })
-            if (token.isCancellationRequested) {
+            if (token.isCancellationRequested || trackManager.getActiveTrack().id !== targetTrackId) {
               return
             }
 
@@ -78,7 +83,11 @@ function resolveFilesToRemove(items: StackTreeItem[]): StagedFile[] {
 
   for (const item of items) {
     const descendants = getDescendantFiles(item)
-    descendants.forEach((f) => fileMap.set(f.uri.toString(), f))
+    descendants.forEach((f) => {
+      if (f.uri.scheme !== 'ai-stack') {
+        fileMap.set(f.uri.toString(), f)
+      }
+    })
   }
 
   return Array.from(fileMap.values())

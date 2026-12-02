@@ -57,11 +57,11 @@ async function handleSearchStack(
 ): Promise<void> {
   const buttons = createActionButtons()
   const picker = vscode.window.createQuickPick<SearchFileQuickPickItem>()
-  const toggleDisposable = attachPickerToggle(picker)
-
   picker.canSelectMany = false
   picker.matchOnDescription = true
   picker.matchOnDetail = false
+
+  const toggleDisposable = attachPickerToggle(picker)
 
   const activeTrack = trackManager.getActiveTrack()
   let includeWorkspace = activeTrack.files.length === 0
@@ -69,6 +69,7 @@ async function handleSearchStack(
   let baseItems: SearchFileQuickPickItem[] = []
   let hasCustomAlwaysShow = false
   let isDisposed = false
+  let refreshVersion = 0
 
   const loadWorkspaceUris = async (): Promise<vscode.Uri[]> => {
     if (workspaceUrisCache) {
@@ -80,12 +81,14 @@ async function handleSearchStack(
   }
 
   const refreshItems = async (): Promise<void> => {
+    const version = ++refreshVersion
     const currentTrack = trackManager.getActiveTrack()
     const stagedFiles = currentTrack.files
 
     picker.buttons = [includeWorkspace ? buttons.stackOnly : buttons.includeWorkspace]
 
     if (!includeWorkspace) {
+      picker.busy = false
       picker.title = `Search Files in Stack — ${currentTrack.name} (${stagedFiles.length} ${stagedFiles.length === 1 ? 'file' : 'files'})`
       picker.placeholder = 'Search files in stack by name (fuzzy match)...'
       baseItems = buildStagedItems(stagedFiles, stackProvider.hasActiveFilters, false, buttons)
@@ -98,16 +101,16 @@ async function handleSearchStack(
       picker.busy = true
       try {
         const workspaceUris = await loadWorkspaceUris()
-        if (isDisposed) return
+        if (isDisposed || version !== refreshVersion) return
         baseItems = buildWorkspaceCombinedItems(stagedFiles, workspaceUris, stackProvider.hasActiveFilters, buttons)
       } finally {
-        if (!isDisposed) {
+        if (!isDisposed && version === refreshVersion) {
           picker.busy = false
         }
       }
     }
 
-    if (isDisposed) return
+    if (isDisposed || version !== refreshVersion) return
     applyQueryFilter(picker.value)
   }
 
@@ -149,41 +152,53 @@ async function handleSearchStack(
       applyQueryFilter(value)
     }),
     picker.onDidTriggerButton(async (button) => {
-      if (button === buttons.includeWorkspace || button === buttons.stackOnly) {
-        includeWorkspace = !includeWorkspace
-        await refreshItems()
+      try {
+        if (button === buttons.includeWorkspace || button === buttons.stackOnly) {
+          includeWorkspace = !includeWorkspace
+          await refreshItems()
+        }
+      } catch (error) {
+        ErrorHandler.handle(error, 'Search Files in Stack')
       }
     }),
     picker.onDidTriggerItemButton(async ({ item, button }) => {
-      if (button === buttons.openInEditor) {
-        picker.hide()
-        await vscode.window.showTextDocument(item.uri)
-        return
-      }
-
-      if (button === buttons.removeFromStack && item.file) {
-        await stackProvider.removeFiles([item.file])
-        vscode.window.setStatusBarMessage(`Removed ${item.label} from stack.`, 2500)
-        await refreshItems()
-        return
-      }
-
-      if (button === buttons.addToStack && !item.inStack) {
-        const added = await stackProvider.addFile(item.uri)
-        if (added) {
-          vscode.window.setStatusBarMessage(`Added ${item.label} to stack.`, 2500)
+      try {
+        if (button === buttons.openInEditor) {
+          picker.hide()
+          await vscode.window.showTextDocument(item.uri)
+          return
         }
-        await refreshItems()
+
+        if (button === buttons.removeFromStack && item.file) {
+          await stackProvider.removeFiles([item.file])
+          vscode.window.setStatusBarMessage(`Removed ${item.label} from stack.`, 2500)
+          await refreshItems()
+          return
+        }
+
+        if (button === buttons.addToStack && !item.inStack) {
+          const added = await stackProvider.addFile(item.uri)
+          if (added) {
+            vscode.window.setStatusBarMessage(`Added ${item.label} to stack.`, 2500)
+          }
+          await refreshItems()
+        }
+      } catch (error) {
+        ErrorHandler.handle(error, 'Search Files in Stack')
       }
     }),
     picker.onDidAccept(async () => {
-      const selected = picker.selectedItems[0] ?? picker.activeItems[0]
-      if (!selected) {
-        return
-      }
+      try {
+        const selected = picker.selectedItems[0] ?? picker.activeItems[0]
+        if (!selected) {
+          return
+        }
 
-      picker.hide()
-      await handleItemSelected(selected, stackProvider, filesView)
+        picker.hide()
+        await handleItemSelected(selected, stackProvider, filesView)
+      } catch (error) {
+        ErrorHandler.handle(error, 'Search Files in Stack')
+      }
     }),
     picker.onDidHide(() => {
       isDisposed = true
@@ -217,7 +232,9 @@ async function handleItemSelected(
     )
 
     if (action === 'Disable Filter & Reveal') {
-      stackProvider.togglePinnedOnly()
+      if (stackProvider.hasActiveFilters) {
+        stackProvider.togglePinnedOnly()
+      }
       await revealInFilesView(selected.uri, stackProvider, filesView)
     } else if (action === 'Open File') {
       await vscode.window.showTextDocument(selected.uri)

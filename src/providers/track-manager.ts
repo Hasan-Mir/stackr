@@ -18,6 +18,8 @@ export interface TransferResult {
   skippedDuplicates: number
 }
 
+const UNSAFE_TRACK_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export interface ImportResult {
   importedTracks: number
   importedFiles: number
@@ -30,6 +32,9 @@ export class TrackManager implements vscode.Disposable {
   private _trackOrder: string[] = ['default']
 
   private _isInitialized = false
+  // Set when an explicit destructive action (hardReset or replace-mode import) occurs before
+  // async hydration finishes, so stale hydration results do not overwrite the new state.
+  private _hydrationSuperseded = false
   private _isDisposed = false
   private _hydrationTimer: NodeJS.Timeout | undefined
 
@@ -88,7 +93,9 @@ export class TrackManager implements vscode.Disposable {
   public async switchToTrack(id: string): Promise<void> {
     if (this._isDisposed || !this.tracks.has(id)) return
     this.activeTrackId = id
-    await this.persistence.saveImmediate(this.tracks, this.activeTrackId, this._trackOrder)
+    if (this._isInitialized) {
+      await this.persistence.saveImmediate(this.tracks, this.activeTrackId, this._trackOrder)
+    }
     this.updateContextKeys()
     this.fireChange()
   }
@@ -141,6 +148,7 @@ export class TrackManager implements vscode.Disposable {
 
   public async hardReset(): Promise<void> {
     Logger.warn('Hard Reset initiated.')
+    this._hydrationSuperseded = true
     this.tracks.clear()
     this._trackOrder = []
 
@@ -317,15 +325,22 @@ export class TrackManager implements vscode.Disposable {
         importedFiles++
       }
 
+      const rawId = typeof rawTrack.id === 'string' ? rawTrack.id.trim() : ''
+      const safeId = rawId && !UNSAFE_TRACK_IDS.has(rawId) ? rawId : generateId('track')
       resolvedTracks.push({
-        id: typeof rawTrack.id === 'string' && rawTrack.id.trim() ? rawTrack.id : generateId('track'),
+        id: safeId,
         name: rawTrack.name.trim() || 'Imported Track',
         files: trackFiles,
       })
       importedTracks++
     }
 
+    if (resolvedTracks.length === 0) {
+      throw new Error('No valid tracks found in the selected Stackr export file.')
+    }
+
     if (mode === 'replace') {
+      this._hydrationSuperseded = true
       this.tracks.clear()
       this._trackOrder = []
 
@@ -363,7 +378,11 @@ export class TrackManager implements vscode.Disposable {
     }
 
     this.validateStateIntegrity()
-    await this.persistence.saveImmediate(this.tracks, this.activeTrackId, this._trackOrder)
+    // Defer persistence for merge-mode imports until hydration finishes so pre-hydration
+    // state cannot overwrite saved tracks on disk; replace-mode intentionally supersedes hydration.
+    if (this._isInitialized || mode === 'replace') {
+      await this.persistence.saveImmediate(this.tracks, this.activeTrackId, this._trackOrder)
+    }
     this.updateContextKeys()
     this.fireChange()
 
@@ -461,6 +480,8 @@ export class TrackManager implements vscode.Disposable {
   public replaceUri(oldUri: vscode.Uri, newUri: vscode.Uri): void {
     const oldStr = oldUri.toString()
     const oldFsPath = this.normalizePath(oldUri.fsPath)
+    const newStr = newUri.toString()
+    const newFsPath = this.normalizePath(newUri.fsPath)
     let changed = false
 
     for (const track of this.tracks.values()) {
@@ -469,11 +490,23 @@ export class TrackManager implements vscode.Disposable {
         return this.normalizePath(f.uri.fsPath) === oldFsPath
       })
 
-      if (file) {
+      if (!file) {
+        continue
+      }
+
+      // If renaming overwrote an already-staged target file, merge pin state and drop the duplicate.
+      const existingTarget = track.files.find(
+        (f) => f !== file && (f.uri.toString() === newStr || this.normalizePath(f.uri.fsPath) === newFsPath),
+      )
+
+      if (existingTarget) {
+        existingTarget.isPinned = !!(existingTarget.isPinned || file.isPinned)
+        track.files = track.files.filter((f) => f !== file)
+      } else {
         this.updateFileUri(file, newUri)
         this.checkAndResetFolderFlag(file)
-        changed = true
       }
+      changed = true
     }
 
     if (changed) this.finalizeChange()
@@ -496,17 +529,11 @@ export class TrackManager implements vscode.Disposable {
 
         if (isChildOf(oldRoot, file.uri)) {
           const relativePath = path.relative(oldRoot.fsPath, file.uri.fsPath)
+          const segments = relativePath.split(/[\\/]/).filter((s) => s.length > 0)
 
-          if (relativePath && !relativePath.startsWith('..')) {
-            const newUri = vscode.Uri.file(path.join(newRoot.fsPath, relativePath))
-            this.updateFileUri(file, newUri)
-            this.checkAndResetFolderFlag(file)
-            changed = true
-          }
-        } else {
-          const rel = path.relative(this.normalizePath(oldRoot.fsPath), this.normalizePath(file.uri.fsPath))
-          if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-            const newUri = vscode.Uri.file(path.join(newRoot.fsPath, rel))
+          if (segments.length > 0 && segments[0] !== '..') {
+            // Use Uri.joinPath(newRoot, ...) instead of Uri.file(...) to preserve remote URI schemes/authorities.
+            const newUri = vscode.Uri.joinPath(newRoot, ...segments)
             this.updateFileUri(file, newUri)
             this.checkAndResetFolderFlag(file)
             changed = true
@@ -551,6 +578,13 @@ export class TrackManager implements vscode.Disposable {
     const folders = vscode.workspace.workspaceFolders || []
 
     if (!normalized.includes('://') && !normalized.startsWith('/') && !/^[a-zA-Z]:\//.test(normalized)) {
+      const segments = normalized.split('/').filter((s) => s.length > 0 && s !== '.')
+      // ⚠️ INVARIANT: Reject relative parent traversal ("..") so shared export JSON cannot
+      // escape workspace roots and stage arbitrary files outside the workspace.
+      if (segments.length === 0 || segments.some((s) => s === '..')) {
+        return null
+      }
+
       const orderedFolders = [...folders]
       if (file.workspaceFolder) {
         orderedFolders.sort((a, b) => {
@@ -560,19 +594,29 @@ export class TrackManager implements vscode.Disposable {
         })
       }
 
-      const segments = normalized.split('/').filter((s) => s.length > 0 && s !== '.')
       for (const folder of orderedFolders) {
         const candidate = vscode.Uri.joinPath(folder.uri, ...segments)
+        if (!isChildOf(folder.uri, candidate)) {
+          continue
+        }
         try {
-          await vscode.workspace.fs.stat(candidate)
-          return candidate
+          const stat = await vscode.workspace.fs.stat(candidate)
+          if (typeof stat.type !== 'number' || (stat.type & vscode.FileType.Directory) === 0) {
+            return candidate
+          }
         } catch {
           // Try next workspace folder
         }
       }
+      return null
     }
 
-    return StateMapper.resolveValidUri(file.path)
+    // Enforce the same workspace-containment boundary for absolute paths/URIs in shared export JSON.
+    const resolved = await StateMapper.resolveValidUri(file.path)
+    if (!resolved || !folders.some((folder) => isChildOf(folder.uri, resolved))) {
+      return null
+    }
+    return resolved
   }
 
   private normalizePath(p: string): string {
@@ -648,6 +692,9 @@ export class TrackManager implements vscode.Disposable {
   }
 
   private requestSave(): void {
+    // ⚠️ INVARIANT: Never persist before hydration completes; otherwise an early command on
+    // cold start schedules a debounced save of the empty default Map and wipes saved tracks.
+    if (this._isDisposed || !this._isInitialized) return
     this.persistence.requestSave(this.tracks, this.activeTrackId, this._trackOrder)
   }
 
@@ -667,17 +714,34 @@ export class TrackManager implements vscode.Disposable {
 
       if (this._isDisposed) return
 
+      if (this._hydrationSuperseded) {
+        this.validateStateIntegrity()
+        this._isInitialized = true
+        this.updateContextKeys()
+        this.fireChange()
+        return
+      }
+
+      const preHydrationTracks = this.tracks
+      const preHydrationOrder = this._trackOrder
+      let mergedPreHydration = false
+
       if (result) {
         this.tracks = result.tracks
         this.activeTrackId = result.activeTrackId
         this._trackOrder = result.trackOrder
+        mergedPreHydration = this.mergePreHydrationState(preHydrationTracks, preHydrationOrder)
       } else {
         Logger.info('No previous state found, using default track')
         if (this.tracks.size === 0) this.createDefaultTrack(true)
+        mergedPreHydration = Array.from(this.tracks.values()).some((t) => t.files.length > 0) || this.tracks.size > 1
       }
 
       this.validateStateIntegrity()
       this._isInitialized = true
+      if (mergedPreHydration) {
+        this.requestSave()
+      }
       this.updateContextKeys()
       this.fireChange()
     } catch (error) {
@@ -686,6 +750,36 @@ export class TrackManager implements vscode.Disposable {
       this._isInitialized = true
       this.fireChange()
     }
+  }
+
+  private mergePreHydrationState(preTracks: Map<string, ContextTrack>, preOrder: string[]): boolean {
+    let merged = false
+    const hydratedActive = this.tracks.get(this.activeTrackId) ?? this.tracks.values().next().value
+
+    const preDefault = preTracks.get('default')
+    if (preDefault && preDefault.files.length > 0 && hydratedActive) {
+      const existing = new Set(hydratedActive.files.map((f) => f.uri.toString()))
+      for (const file of preDefault.files) {
+        const key = file.uri.toString()
+        if (!existing.has(key)) {
+          hydratedActive.files.push(file)
+          existing.add(key)
+          merged = true
+        }
+      }
+    }
+
+    for (const id of preOrder) {
+      if (id === 'default') continue
+      const track = preTracks.get(id)
+      if (!track || this.tracks.has(id)) continue
+      const uniqueName = this.ensureUniqueName(track.name)
+      this.tracks.set(id, { id, name: uniqueName, files: track.files })
+      this._trackOrder.push(id)
+      merged = true
+    }
+
+    return merged
   }
 
   private fireChange(track?: ContextTrack): void {
@@ -758,11 +852,31 @@ export class TrackManager implements vscode.Disposable {
   }
 
   private validateStateIntegrity(): void {
-    if (this.tracks.size > 0 && !this.tracks.has(this.activeTrackId)) {
-      this.activeTrackId = this._trackOrder[0] || 'default'
-    }
     if (this.tracks.size === 0) {
       this.createDefaultTrack(true)
+      return
+    }
+
+    // Reconcile _trackOrder against live tracks so stale IDs or an empty trackOrder in
+    // .vscode/stackr.json never hide valid tracks or trigger a destructive default reset.
+    const seen = new Set<string>()
+    const validOrder: string[] = []
+    for (const id of this._trackOrder) {
+      if (this.tracks.has(id) && !seen.has(id)) {
+        seen.add(id)
+        validOrder.push(id)
+      }
+    }
+    for (const id of this.tracks.keys()) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        validOrder.push(id)
+      }
+    }
+    this._trackOrder = validOrder
+
+    if (!this.tracks.has(this.activeTrackId)) {
+      this.activeTrackId = this._trackOrder[0]
     }
   }
 
@@ -780,14 +894,24 @@ export class TrackManager implements vscode.Disposable {
 
   private filterNewFiles(track: ContextTrack, uris: vscode.Uri[], fromFolder: boolean): StagedFile[] {
     const existing = new Set(track.files.map((f) => f.uri.toString()))
-    return uris
-      .filter((u) => !existing.has(u.toString()))
-      .map((uri) => ({
+    const newFiles: StagedFile[] = []
+
+    for (const uri of uris) {
+      const key = uri.toString()
+      if (existing.has(key)) {
+        continue
+      }
+      // Record accepted URI immediately to deduplicate overlapping URIs within the same batch.
+      existing.add(key)
+      newFiles.push({
         type: 'file',
         uri,
         label: uri.path.split('/').pop() || 'unknown',
         isPinned: false,
         isFromFolderAddition: fromFolder,
-      }))
+      })
+    }
+
+    return newFiles
   }
 }

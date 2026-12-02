@@ -11,6 +11,7 @@ interface CachedFileStats {
   mtime: number
   size: number
   stats: ContentStats
+  isBinary?: boolean
 }
 
 interface StatsCache {
@@ -34,7 +35,7 @@ export class StatsProcessor implements vscode.Disposable {
 
   public dispose(): void {
     this._isDisposed = true
-    void this.saveCache()
+    void this.saveCache(true)
   }
 
   private get concurrencyLimit(): number {
@@ -58,8 +59,8 @@ export class StatsProcessor implements vscode.Disposable {
     }
   }
 
-  private async saveCache(): Promise<void> {
-    if (!this.context || this._isDisposed) return
+  private async saveCache(allowWhenDisposed: boolean = false): Promise<void> {
+    if (!this.context || (this._isDisposed && !allowWhenDisposed)) return
 
     try {
       const entries = Object.entries(this.statsCache)
@@ -195,7 +196,7 @@ export class StatsProcessor implements vscode.Disposable {
       const cached = this.statsCache[uriStr]
       if (cached && cached.mtime === stat.mtime && cached.size === stat.size) {
         file.stats = cached.stats
-        file.isBinary = false
+        file.isBinary = !!cached.isBinary
         this.cacheHits++
         return
       }
@@ -209,6 +210,7 @@ export class StatsProcessor implements vscode.Disposable {
           mtime: stat.mtime,
           size: stat.size,
           stats: file.stats,
+          isBinary: !!file.isBinary,
         }
       }
     } catch (error) {
@@ -221,12 +223,16 @@ export class StatsProcessor implements vscode.Disposable {
     if (this._isDisposed) return
 
     try {
-      const size = await this.getFileSize(file.uri)
-
-      if (size > 5 * 1024 * 1024) {
-        this.applyHeuristicStats(file, size)
+      // Check known binary extensions before the 1MB size heuristic so large binary
+      // assets (PDFs, images, videos, archives) are not misclassified as text tokens.
+      const ext = path.extname(file.uri.fsPath).toLowerCase()
+      if (KNOWN_BINARY_EXTENSIONS.has(ext)) {
+        file.isBinary = true
+        this.setEmptyStats(file)
         return
       }
+
+      const size = await this.getFileSize(file.uri)
 
       if (size > 1024 * 1024) {
         this.applyHeuristicStats(file, size)

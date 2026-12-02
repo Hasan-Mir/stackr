@@ -45,7 +45,10 @@ export function collectOpenTabUris(tabGroups: TabGroupsLike, options: CollectOpe
         continue
       }
 
-      if (tab.input instanceof vscode.TabInputText) {
+      if (
+        tab.input instanceof vscode.TabInputText &&
+        (tab.input.uri.scheme === 'file' || tab.input.uri.scheme === 'vscode-remote')
+      ) {
         const key = tab.input.uri.toString()
         if (!seen.has(key)) {
           seen.add(key)

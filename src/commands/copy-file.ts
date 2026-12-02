@@ -2,14 +2,14 @@ import * as path from 'path'
 import * as vscode from 'vscode'
 
 import { StackTreeItem, StagedFile } from '../models'
-import { StackProvider } from '../providers'
+import { IgnoreManager, StackProvider } from '../providers'
 import { ClipboardOps, Logger, notifyMissingFiles, partitionAccessibleFiles, SelectionResolver } from '../utils'
 import { resolveTargets } from './add-file-context-menu'
 import { generateContext } from './copy-all'
 import { Command, CommandDependencies } from './types'
 
 export function getCopyFileCommands(deps: CommandDependencies): Command[] {
-  const { stackProvider } = deps.services
+  const { stackProvider, ignoreManager } = deps.services
   const { filesView } = deps.views
   return [
     {
@@ -36,7 +36,7 @@ export function getCopyFileCommands(deps: CommandDependencies): Command[] {
       id: 'aiContextStacker.copyExplorerContent',
       execute: async (clickedUri?: vscode.Uri, selectedUris?: vscode.Uri[]) => {
         try {
-          await executeExplorerCopy(clickedUri, selectedUris)
+          await executeExplorerCopy(clickedUri, selectedUris, ignoreManager)
         } catch (error) {
           Logger.error('Explorer copy failed', error, true)
         }
@@ -100,17 +100,19 @@ async function executeStackCopy(
   }
 }
 
-async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscode.Uri[]): Promise<void> {
+async function executeExplorerCopy(
+  clickedUri: vscode.Uri | undefined,
+  selectedUris: vscode.Uri[] | undefined,
+  ignoreManager: IgnoreManager,
+): Promise<void> {
   const targets = resolveTargets(clickedUri, selectedUris)
   if (targets.length === 0) {
     vscode.window.showWarningMessage('No selection found.')
     return
   }
 
-  const config = vscode.workspace.getConfiguration('aiContextStacker')
-  const userExcludes = config.get<string[]>('excludes') || []
-  const defaultExcludes = config.get<string[]>('defaultExcludes') || []
-  const excludePattern = [...userExcludes, ...defaultExcludes].join(',')
+  // Use IgnoreManager so Explorer folder copies respect .gitignore and normalized user excludes.
+  const excludePattern = await ignoreManager.getExcludePatterns()
 
   const isMultiRoot = (vscode.workspace.workspaceFolders?.length ?? 0) > 1
 
@@ -122,6 +124,14 @@ async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscod
     },
     async (progress, token) => {
       const collectedFiles: StagedFile[] = []
+      const seenUris = new Set<string>()
+      const addUniqueFile = (uri: vscode.Uri): void => {
+        const key = uri.toString()
+        if (!seenUris.has(key)) {
+          seenUris.add(key)
+          collectedFiles.push(createStagedFile(uri, isMultiRoot))
+        }
+      }
       let processedCount = 0
 
       for (const target of targets) {
@@ -134,15 +144,15 @@ async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscod
         try {
           const stat = await vscode.workspace.fs.stat(target)
 
-          if (stat.type === vscode.FileType.Directory) {
+          if ((stat.type & vscode.FileType.Directory) !== 0) {
             progress.report({ message: `Scanning ${path.basename(target.fsPath)}...` })
             const folderFiles = await findFilesInFolder(target, excludePattern, token)
 
             for (const uri of folderFiles) {
-              collectedFiles.push(createStagedFile(uri, isMultiRoot))
+              addUniqueFile(uri)
             }
           } else {
-            collectedFiles.push(createStagedFile(target, isMultiRoot))
+            addUniqueFile(target)
           }
         } catch (error) {
           Logger.warn(`Failed to access ${target.fsPath}: ${error}`)
@@ -198,7 +208,7 @@ async function findFilesInFolder(
   token: vscode.CancellationToken,
 ): Promise<vscode.Uri[]> {
   const pattern = new vscode.RelativePattern(folder, '**/*')
-  return await vscode.workspace.findFiles(pattern, `{${excludePattern}}`, undefined, token)
+  return await vscode.workspace.findFiles(pattern, excludePattern, undefined, token)
 }
 
 function checkImplicitSelection(

@@ -8,13 +8,16 @@ const RX_NEWLINE = /\r?\n/
 export class IgnoreParser {
   public static readonly DEFAULT_EXCLUDES = `{${FALLBACK_EXCLUDE_PATTERNS.join(',')}}`
 
-  public static generatePatternString(content: string, userExcludes: string[] = []): string {
+  public static generatePatternString(
+    content: string,
+    userExcludes: string[] = [],
+    defaultExcludes: string[] = FALLBACK_EXCLUDE_PATTERNS,
+  ): string {
     const gitPatterns = this.parseGitContent(content)
     const userPatterns = this.formatUserPatterns(userExcludes)
+    const basePatterns = this.formatUserPatterns(defaultExcludes)
 
-    const patternSet = new Set([...gitPatterns, ...userPatterns])
-
-    FALLBACK_EXCLUDE_PATTERNS.forEach((def) => patternSet.add(def))
+    const patternSet = new Set([...gitPatterns, ...userPatterns, ...basePatterns])
 
     return `{${Array.from(patternSet).join(',')}}`
   }

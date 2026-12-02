@@ -117,9 +117,20 @@ export function resolveMirroredEntryPath(uri: vscode.Uri, isMultiRoot: boolean):
     }
   }
 
-  const fallback = normalizeZipEntryPath(vscode.workspace.asRelativePath(uri, isMultiRoot))
-  if (fallback && !path.isAbsolute(uri.fsPath ? fallback : '')) {
-    return fallback
+  const rawRelative = vscode.workspace.asRelativePath(uri, isMultiRoot)
+  // Check absoluteness before normalizeZipEntryPath() strips leading slashes or drive letters
+  // so external files outside the workspace land under _external/<basename>.
+  const isExternalPath =
+    !rawRelative ||
+    rawRelative === uri.fsPath ||
+    rawRelative === uri.path ||
+    path.isAbsolute(rawRelative) ||
+    /^[a-zA-Z]:[\\/]/.test(rawRelative)
+  if (!isExternalPath) {
+    const fallback = normalizeZipEntryPath(rawRelative)
+    if (fallback) {
+      return fallback
+    }
   }
 
   return `_external/${path.basename(uri.fsPath || uri.path) || 'file'}`

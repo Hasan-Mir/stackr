@@ -16,6 +16,9 @@ export class PersistenceService implements vscode.Disposable {
 
   private _saveTimer: NodeJS.Timeout | undefined
   private _pendingSave: (() => Promise<void>) | undefined
+  // ⚠️ INVARIANT: All async writes (debounced, immediate, clear, dispose) must run through
+  // _writeQueue so overlapping I/O never clobbers newer state or races on _lastFingerprint.
+  private _writeQueue: Promise<void> = Promise.resolve()
   private _lastFingerprint: number = 0
 
   constructor(private context: vscode.ExtensionContext) {}
@@ -51,15 +54,16 @@ export class PersistenceService implements vscode.Disposable {
       clearTimeout(this._saveTimer)
     }
 
-    this._pendingSave = async () => {
-      await this.performSave(tracks, activeId, order)
-      this._pendingSave = undefined
-      this._saveTimer = undefined
-    }
+    this._pendingSave = () => this.enqueueWrite(() => this.performSave(tracks, activeId, order))
 
     this._saveTimer = setTimeout(() => {
-      if (this._pendingSave) {
-        void this._pendingSave()
+      // Clear timer and pending handle before awaiting I/O so re-entrant requestSave()
+      // calls arriving while performSave() is in-flight are not wiped out on completion.
+      this._saveTimer = undefined
+      const run = this._pendingSave
+      this._pendingSave = undefined
+      if (run) {
+        void run()
       }
     }, PersistenceService.DEBOUNCE_MS)
   }
@@ -74,8 +78,8 @@ export class PersistenceService implements vscode.Disposable {
       clearTimeout(this._saveTimer)
       this._saveTimer = undefined
     }
-    await this.performSave(tracks, activeId, order, force)
     this._pendingSave = undefined
+    await this.enqueueWrite(() => this.performSave(tracks, activeId, order, force))
   }
 
   public async clear(): Promise<void> {
@@ -83,25 +87,40 @@ export class PersistenceService implements vscode.Disposable {
       clearTimeout(this._saveTimer)
       this._saveTimer = undefined
     }
-    this._lastFingerprint = 0
-    await this.context.workspaceState.update(PersistenceService.STORAGE_KEY, undefined)
+    this._pendingSave = undefined
 
-    const fileUri = this.getWorkspaceFileUri()
-    if (fileUri && this.getStorageMode() === 'workspaceFile') {
-      try {
-        await vscode.workspace.fs.delete(fileUri, { useTrash: false })
-      } catch {
-        // File may not exist yet
+    await this.enqueueWrite(async () => {
+      this._lastFingerprint = 0
+      await this.context.workspaceState.update(PersistenceService.STORAGE_KEY, undefined)
+
+      const fileUri = this.getWorkspaceFileUri()
+      if (fileUri && this.getStorageMode() === 'workspaceFile') {
+        try {
+          await vscode.workspace.fs.delete(fileUri, { useTrash: false })
+        } catch {
+          // File may not exist yet
+        }
       }
-    }
+    })
   }
 
   public dispose(): void {
-    if (this._saveTimer && this._pendingSave) {
-      Logger.info('Flushing pending save on dispose')
+    if (this._saveTimer) {
       clearTimeout(this._saveTimer)
-      void this._pendingSave()
+      this._saveTimer = undefined
     }
+    const run = this._pendingSave
+    this._pendingSave = undefined
+    if (run) {
+      Logger.info('Flushing pending save on dispose')
+      void run()
+    }
+  }
+
+  private enqueueWrite(task: () => Promise<void>): Promise<void> {
+    const next = this._writeQueue.then(task, task)
+    this._writeQueue = next.catch(() => undefined)
+    return next
   }
 
   private async performSave(
@@ -166,7 +185,13 @@ export class PersistenceService implements vscode.Disposable {
       const bytes = await vscode.workspace.fs.readFile(fileUri)
       const text = new TextDecoder('utf-8').decode(bytes)
       const parsed = JSON.parse(text) as SerializedState
-      if (parsed && typeof parsed === 'object' && parsed.tracks) {
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.tracks &&
+        typeof parsed.tracks === 'object' &&
+        !Array.isArray(parsed.tracks)
+      ) {
         return parsed
       }
       return undefined
@@ -223,22 +248,35 @@ export class PersistenceService implements vscode.Disposable {
 
   private generateFingerprintRaw(state: SerializedState): number {
     let hash = 5381
-    const order = state.trackOrder || []
+    const order = Array.isArray(state.trackOrder) ? state.trackOrder : []
 
-    hash = this.updateHash(hash, state.activeTrackId || 'default')
+    // Guard malformed entries in hand-edited .vscode/stackr.json so load() never throws
+    // before HydrationService's per-track recovery can isolate bad entries.
+    hash = this.updateHash(
+      hash,
+      typeof state.activeTrackId === 'string' && state.activeTrackId ? state.activeTrackId : 'default',
+    )
     for (const id of order) {
-      hash = this.updateHash(hash, id)
+      if (typeof id === 'string') {
+        hash = this.updateHash(hash, id)
+      }
     }
 
-    const tracks = state.tracks || {}
+    const tracks = state.tracks && typeof state.tracks === 'object' && !Array.isArray(state.tracks) ? state.tracks : {}
     const trackKeys = Object.keys(tracks).sort()
 
     for (const key of trackKeys) {
       const t = tracks[key]
-      hash = this.updateHash(hash, t.id)
-      hash = this.updateHash(hash, t.name || '')
-      if (t.items && Array.isArray(t.items)) {
+      if (!t || typeof t !== 'object') {
+        continue
+      }
+      hash = this.updateHash(hash, typeof t.id === 'string' ? t.id : key)
+      hash = this.updateHash(hash, typeof t.name === 'string' ? t.name : '')
+      if (Array.isArray(t.items)) {
         for (const item of t.items) {
+          if (!item || typeof item !== 'object' || typeof item.uri !== 'string') {
+            continue
+          }
           hash = this.updateHash(hash, item.uri)
           hash = this.updateHash(hash, item.isPinned ? '1' : '0')
           hash = this.updateHash(hash, item.isFromFolderAddition ? '1' : '0')

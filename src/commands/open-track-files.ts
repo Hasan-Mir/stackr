@@ -9,27 +9,19 @@ const LARGE_TRACK_OPEN_THRESHOLD = 25
 
 export function getOpenTrackFilesCommands(deps: CommandDependencies): Command[] {
   const { trackManager } = deps.services
-  const { tracksView } = deps.views
 
   return [
     {
       id: 'aiContextStacker.openTrackFiles',
       execute: (item?: ContextTrack) => {
-        return ErrorHandler.safeExecute('Open All Files in Track', () =>
-          handleOpenTrackFiles(trackManager, tracksView, item),
-        )()
+        return ErrorHandler.safeExecute('Open All Files in Track', () => handleOpenTrackFiles(trackManager, item))()
       },
     },
   ]
 }
 
-async function handleOpenTrackFiles(
-  trackManager: TrackManager,
-  tracksView: vscode.TreeView<ContextTrack>,
-  item?: ContextTrack,
-): Promise<void> {
-  const targetTrack =
-    item ?? (tracksView.selection.length > 0 ? tracksView.selection[0] : trackManager.getActiveTrack())
+async function handleOpenTrackFiles(trackManager: TrackManager, item?: ContextTrack): Promise<void> {
+  const targetTrack = item ?? trackManager.getActiveTrack()
   const files = targetTrack.files
 
   if (files.length === 0) {

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode'
 
-import { isStagedFolder, StackTreeItem, StagedFile } from '../models'
+import { isStagedFolder, StackTreeItem, StagedFile, StagedFolder } from '../models'
 import { StackProvider } from '../providers'
 
 export class SelectionResolver {
@@ -24,13 +24,30 @@ export class SelectionResolver {
 
     for (const item of items) {
       if (isStagedFolder(item)) {
-        item.containedFiles.forEach((f) => uniqueFiles.set(f.uri.toString(), f))
-      } else {
+        this.collectFolderFiles(item, uniqueFiles)
+      } else if (item.uri.scheme !== 'ai-stack') {
         uniqueFiles.set(item.uri.toString(), item)
       }
     }
 
     return Array.from(uniqueFiles.values())
+  }
+
+  private static collectFolderFiles(folder: StagedFolder, uniqueFiles: Map<string, StagedFile>): void {
+    // Traverse folder.children recursively because TreeBuilder only stores direct child
+    // files in containedFiles; also check containedFiles for flat folder mocks.
+    for (const child of folder.children) {
+      if (isStagedFolder(child)) {
+        this.collectFolderFiles(child, uniqueFiles)
+      } else if (child.uri.scheme !== 'ai-stack') {
+        uniqueFiles.set(child.uri.toString(), child)
+      }
+    }
+    for (const file of folder.containedFiles) {
+      if (file.uri.scheme !== 'ai-stack') {
+        uniqueFiles.set(file.uri.toString(), file)
+      }
+    }
   }
 
   public static getFeedbackLabel(files: StagedFile[], totalStagedCount: number): string {

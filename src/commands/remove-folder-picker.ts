@@ -1,4 +1,3 @@
-import * as path from 'path'
 import * as vscode from 'vscode'
 
 import { StackProvider } from '../providers'
@@ -77,7 +76,7 @@ function analyzeFolders(files: StagedFile[]): Map<string, { uri: vscode.Uri; cou
   for (const file of files) {
     const parents = getParentChain(file.uri)
     for (const parent of parents) {
-      const key = parent.fsPath
+      const key = parent.toString()
       if (!map.has(key)) {
         const count = fileUris.filter((u) => isChildOf(parent, u)).length
         if (count > 0) {
@@ -92,18 +91,19 @@ function analyzeFolders(files: StagedFile[]): Map<string, { uri: vscode.Uri; cou
 function getParentChain(uri: vscode.Uri): vscode.Uri[] {
   const parents: vscode.Uri[] = []
   const wsFolder = vscode.workspace.getWorkspaceFolder(uri)
-  let current = vscode.Uri.file(path.dirname(uri.fsPath))
+  // Use Uri.joinPath(..., '..') instead of Uri.file(dirname) to preserve remote URI schemes/authorities.
+  let current = vscode.Uri.joinPath(uri, '..')
 
   while (true) {
     if (wsFolder && !isChildOf(wsFolder.uri, current)) break
 
-    if (wsFolder && current.fsPath === wsFolder.uri.fsPath) break
+    if (wsFolder && current.toString() === wsFolder.uri.toString()) break
 
-    const parentPath = path.dirname(current.fsPath)
-    if (parentPath === current.fsPath) break
+    const parent = vscode.Uri.joinPath(current, '..')
+    if (parent.toString() === current.toString()) break
 
     parents.push(current)
-    current = vscode.Uri.file(parentPath)
+    current = parent
   }
 
   return parents

@@ -87,11 +87,17 @@ export class StackerStatusBar implements vscode.Disposable {
     const modeSuffix = isTxtFileMode ? ' [txt]' : ''
     const copyActionLine = isTxtFileMode ? `$(file-text) Click to Copy Stack as .txt File` : `$(copy) Click to Copy All`
 
+    // ⚠️ INVARIANT: Keep tooltip untrusted (isTrusted = false) and emit trackName via
+    // appendText() so untrusted .vscode/stackr.json or imported JSON names cannot inject
+    // Markdown or VS Code command URIs. Theme icons only require supportThemeIcons = true.
+    const tooltip = new vscode.MarkdownString('', true)
+    tooltip.appendMarkdown('**Active Track:** ')
+    tooltip.appendText(trackName)
+
     if (!estimationEnabled) {
       this.item.text = `$(layers) ${trackName} (${files.length} ${files.length === 1 ? 'file' : 'files'})${modeSuffix}`
-      this.item.tooltip = new vscode.MarkdownString(
-        `**Active Track:** ${trackName}\n\n` +
-          `**Status:** Ready\n` +
+      tooltip.appendMarkdown(
+        `\n\n**Status:** Ready\n` +
           `**Files:** ${files.length} staged\n` +
           `**Tokens:** Disabled\n` +
           `**Copy Mode:** ${isTxtFileMode ? '.txt File' : 'Plain Text'}\n\n` +
@@ -108,9 +114,8 @@ export class StackerStatusBar implements vscode.Disposable {
         this.item.text = `$(layers) ${trackName} (${formattedTokens})${modeSuffix}`
       }
 
-      this.item.tooltip = new vscode.MarkdownString(
-        `**Active Track:** ${trackName}\n\n` +
-          `**Status:** ${isAnalyzing ? 'Analyzing...' : 'Ready'}\n` +
+      tooltip.appendMarkdown(
+        `\n\n**Status:** ${isAnalyzing ? 'Analyzing...' : 'Ready'}\n` +
           `**Files:** ${files.length} staged\n` +
           `**Tokens:** ${formattedTokens}\n` +
           `**Copy Mode:** ${isTxtFileMode ? '.txt File' : 'Plain Text'}\n\n` +
@@ -119,9 +124,7 @@ export class StackerStatusBar implements vscode.Disposable {
       )
     }
 
-    this.item.tooltip.supportThemeIcons = true
-    this.item.tooltip.isTrusted = true
-
+    this.item.tooltip = tooltip
     this.item.show()
   }
 

@@ -33,8 +33,11 @@ export class HydrationService {
   }
 
   private async restoreStateInChunks(rawState: SerializedState): Promise<HydrationResult> {
-    const activeTrackId = rawState.activeTrackId || 'default'
-    const trackOrder = rawState.trackOrder || []
+    const activeTrackId =
+      typeof rawState.activeTrackId === 'string' && rawState.activeTrackId ? rawState.activeTrackId : 'default'
+    const trackOrder = Array.isArray(rawState.trackOrder)
+      ? rawState.trackOrder.filter((id): id is string => typeof id === 'string')
+      : []
     const tracks = new Map<string, ContextTrack>()
 
     const trackEntries = Object.entries(rawState.tracks || {})
@@ -48,8 +51,10 @@ export class HydrationService {
       await Promise.all(
         chunk.map(async ([id, serializedTrack]) => {
           try {
-            const track = await this.deserializeTrackAsync(serializedTrack)
-            tracks.set(id, track)
+            const track = await this.deserializeTrackAsync(id, serializedTrack)
+            if (track) {
+              tracks.set(id, track)
+            }
           } catch (error) {
             Logger.error(`Failed to deserialize track ${id}`, error as Error)
           }
@@ -60,15 +65,19 @@ export class HydrationService {
     return { tracks, activeTrackId, trackOrder }
   }
 
-  private async deserializeTrackAsync(trackData: unknown): Promise<ContextTrack> {
-    const files: StagedFile[] = []
-    const data = trackData as {
-      id: string
-      name: string
-      items?: Array<{ uri: string; isPinned?: boolean; isFromFolderAddition?: boolean }>
+  private async deserializeTrackAsync(trackKey: string, trackData: unknown): Promise<ContextTrack | null> {
+    if (!trackData || typeof trackData !== 'object') {
+      return null
     }
 
-    if (data.items && Array.isArray(data.items)) {
+    const files: StagedFile[] = []
+    const data = trackData as {
+      id?: unknown
+      name?: unknown
+      items?: unknown
+    }
+
+    if (Array.isArray(data.items)) {
       const VALIDATION_CONCURRENCY = Math.max(4, os.cpus().length)
       const queue = [...data.items]
 
@@ -76,7 +85,14 @@ export class HydrationService {
         const batch = queue.splice(0, VALIDATION_CONCURRENCY)
 
         await Promise.all(
-          batch.map(async (item) => {
+          batch.map(async (rawItem) => {
+            if (!rawItem || typeof rawItem !== 'object') {
+              return
+            }
+            const item = rawItem as { uri?: unknown; isPinned?: unknown; isFromFolderAddition?: unknown }
+            if (typeof item.uri !== 'string' || !item.uri) {
+              return
+            }
             try {
               const validatedUri = await StateMapper.resolveValidUri(item.uri)
               if (validatedUri) {
@@ -96,9 +112,12 @@ export class HydrationService {
       }
     }
 
+    // Normalize track.id to the map key so tracks.get(track.id) stays consistent even if
+    // a hand-edited .vscode/stackr.json omitted or mismatched the inner id field.
+    const name = typeof data.name === 'string' && data.name.trim().length > 0 ? data.name : trackKey
     return {
-      id: data.id,
-      name: data.name,
+      id: trackKey,
+      name,
       files,
     }
   }

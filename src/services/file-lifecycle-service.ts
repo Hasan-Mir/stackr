@@ -92,7 +92,8 @@ export class FileLifecycleService implements vscode.Disposable {
 
           try {
             const stat = await vscode.workspace.fs.stat(newUri)
-            if (stat.type === vscode.FileType.Directory) {
+            // Use bitwise mask because symlinked directories have FileType.Directory | FileType.SymbolicLink.
+            if ((stat.type & vscode.FileType.Directory) !== 0) {
               await this.trackManager.replaceUriPrefix(oldUri, newUri)
             } else {
               this.trackManager.replaceUri(oldUri, newUri)

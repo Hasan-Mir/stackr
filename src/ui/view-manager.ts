@@ -12,6 +12,8 @@ export class ViewManager implements vscode.Disposable {
 
   private _disposables: vscode.Disposable[] = []
   private _lastAutoRevealedUri: string | undefined
+  private _revealSeq = 0
+  private _isDisposed = false
 
   constructor(
     private stackProvider: StackProvider,
@@ -41,9 +43,10 @@ export class ViewManager implements vscode.Disposable {
     this.updateTitle(trackManager.getActiveTrack().name, stackProvider)
 
     trackManager.onDidChangeTrack(
-      (track) => {
+      () => {
+        this._revealSeq++
         this._lastAutoRevealedUri = undefined
-        this.updateTitle(track.name, stackProvider)
+        this.updateTitle(trackManager.getActiveTrack().name, stackProvider)
       },
       null,
       this._disposables,
@@ -75,6 +78,8 @@ export class ViewManager implements vscode.Disposable {
         this.analysisEngine.setExecutionPriority(e.visible)
         if (e.visible) {
           void this.tryAutoRevealActiveEditor(true)
+        } else {
+          this._revealSeq++
         }
       }),
     )
@@ -84,6 +89,7 @@ export class ViewManager implements vscode.Disposable {
     this._disposables.push(
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         if (!editor) {
+          this._revealSeq++
           this._lastAutoRevealedUri = undefined
           return
         }
@@ -93,7 +99,7 @@ export class ViewManager implements vscode.Disposable {
   }
 
   private async tryAutoRevealActiveEditor(force: boolean, explicitUri?: vscode.Uri): Promise<void> {
-    if (!this.filesView.visible) {
+    if (this._isDisposed || !this.filesView.visible) {
       return
     }
 
@@ -103,7 +109,7 @@ export class ViewManager implements vscode.Disposable {
     }
 
     const targetUri = explicitUri ?? vscode.window.activeTextEditor?.document.uri
-    if (!targetUri || targetUri.scheme !== 'file') {
+    if (!targetUri || (targetUri.scheme !== 'file' && targetUri.scheme !== 'vscode-remote')) {
       return
     }
 
@@ -112,8 +118,14 @@ export class ViewManager implements vscode.Disposable {
       return
     }
 
-    const item = this.stackProvider.getStackItem(targetUri)
-    if (!item) {
+    const seq = ++this._revealSeq
+
+    // Await tree cache build if invalidated (e.g. after track switch or file add) so
+    // auto-reveal does not silently abort before VS Code invokes getChildren().
+    const item = await this.stackProvider.getOrBuildStackItem(targetUri)
+    // Re-check sequence and visibility after awaiting so stale reveals never select the
+    // wrong file or force a hidden TreeView back open.
+    if (this._isDisposed || seq !== this._revealSeq || !this.filesView.visible || !item) {
       return
     }
 
@@ -125,7 +137,9 @@ export class ViewManager implements vscode.Disposable {
         expand: true,
       })
     } catch (error) {
-      this._lastAutoRevealedUri = undefined
+      if (seq === this._revealSeq) {
+        this._lastAutoRevealedUri = undefined
+      }
       Logger.debug(`Auto-reveal skipped: ${(error as Error).message}`)
     }
   }
@@ -141,6 +155,8 @@ export class ViewManager implements vscode.Disposable {
   }
 
   public dispose() {
+    this._isDisposed = true
+    this._revealSeq++
     this._disposables.forEach((d) => d.dispose())
   }
 }

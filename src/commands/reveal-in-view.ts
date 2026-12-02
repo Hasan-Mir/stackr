@@ -40,7 +40,7 @@ function resolveTargetUri(uri?: vscode.Uri): vscode.Uri | undefined {
 }
 
 async function findOrPrompt(uri: vscode.Uri, provider: StackProvider): Promise<StackTreeItem | undefined> {
-  const item = provider.getStackItem(uri)
+  const item = await provider.getOrBuildStackItem(uri)
 
   if (item) return item
 
@@ -61,7 +61,9 @@ async function promptToUnfiltered(provider: StackProvider): Promise<void> {
   )
 
   if (selection === action) {
-    provider.togglePinnedOnly()
+    if (provider.hasActiveFilters) {
+      provider.togglePinnedOnly()
+    }
     void vscode.window.showInformationMessage('Filter disabled. Try revealing again.')
   }
 }

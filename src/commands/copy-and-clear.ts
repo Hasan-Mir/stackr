@@ -17,7 +17,16 @@ export function getCopyAndClearCommands(deps: CommandDependencies): Command[] {
 }
 
 async function handleCopyAndClear(provider: StackProvider): Promise<void> {
-  const files = provider.getFiles()
+  // Refuse clearing while Pinned Only filter is active so hidden unpinned files that were
+  // never included in the copied context are not silently deleted.
+  if (provider.hasActiveFilters) {
+    void vscode.window.showWarningMessage(
+      'Disable the "Pinned Only" filter before using Copy and Clear, or use Copy Stack instead.',
+    )
+    return
+  }
+
+  const files = [...provider.getFiles()]
 
   if (files.length === 0) {
     void vscode.window.showInformationMessage('Context stack is empty.')
@@ -55,15 +64,19 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
         return
       }
 
-      // Only clear the stack after the clipboard operation succeeds so a
-      // failed or empty copy never causes accidental loss of staged files.
+      // Only remove unpinned files from the snapshotted list after the clipboard operation
+      // succeeds so a failed copy or concurrently staged files are never lost.
+      const unpinnedToClear = files.filter((f) => !f.isPinned)
+
       if (copyMode === 'txtFile') {
         const copiedPath = await ClipboardOps.copyAsTxtFile(content, {
           label: `${accessible.length} file(s)`,
           trackName,
         })
         if (copiedPath) {
-          provider.clear()
+          if (unpinnedToClear.length > 0) {
+            await provider.removeFiles(unpinnedToClear)
+          }
           notifyRemainingMissingAfterClear(missing, provider)
         }
         return
@@ -74,7 +87,9 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
       }
 
       await vscode.env.clipboard.writeText(content)
-      provider.clear()
+      if (unpinnedToClear.length > 0) {
+        await provider.removeFiles(unpinnedToClear)
+      }
       void vscode.window.showInformationMessage(`Copied and cleared ${accessible.length} file(s)`)
       notifyRemainingMissingAfterClear(missing, provider)
     },
@@ -88,8 +103,8 @@ function notifyRemainingMissingAfterClear(
   if (missing.length === 0) {
     return
   }
-  // Unpinned missing files were already cleared by provider.clear(); only
-  // offer "Remove from Stack" if pinned missing files remain in the track.
+  // Unpinned missing files were already removed by provider.removeFiles(unpinnedToClear);
+  // only offer "Remove from Stack" if pinned missing files remain in the track.
   const pinnedMissing = missing.filter((f) => f.isPinned)
   if (pinnedMissing.length > 0) {
     notifyMissingFiles(pinnedMissing, provider, { offerRemove: true })

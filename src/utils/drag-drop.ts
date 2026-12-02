@@ -23,7 +23,7 @@ function parseUriList(content: string): vscode.Uri[] {
   return content
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+    .filter((line) => line.length > 0 && !line.startsWith('#'))
     .map((line) => safeParseUri(line))
     .filter((uri): uri is vscode.Uri => uri !== null)
 }

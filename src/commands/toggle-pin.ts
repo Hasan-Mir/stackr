@@ -21,6 +21,8 @@ export function getTogglePinCommands(deps: CommandDependencies): Command[] {
         if (targets.length === 0) return
 
         const filesToToggle = resolveFilesToToggle(targets)
+        if (filesToToggle.length === 0) return
+
         deps.services.trackManager.toggleFilesPin(filesToToggle)
 
         deps.services.stackProvider.resort()
@@ -34,7 +36,11 @@ function resolveFilesToToggle(items: StackTreeItem[]): StagedFile[] {
 
   for (const item of items) {
     const descendants = getDescendantFiles(item)
-    descendants.forEach((f) => fileMap.set(f.uri.toString(), f))
+    descendants.forEach((f) => {
+      if (f.uri.scheme !== 'ai-stack') {
+        fileMap.set(f.uri.toString(), f)
+      }
+    })
   }
 
   return Array.from(fileMap.values())

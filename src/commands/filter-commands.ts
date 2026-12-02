@@ -5,16 +5,14 @@ import { StackSortOrder } from '../services'
 import { Command, CommandDependencies } from './types'
 
 export function getFilterCommands(deps: CommandDependencies): Command[] {
-  const toggleLogic = () => handleTogglePinned(deps.services.stackProvider)
-
   return [
     {
       id: 'aiContextStacker.showPinnedOnly',
-      execute: toggleLogic,
+      execute: () => handleSetPinnedOnly(deps.services.stackProvider, true),
     },
     {
       id: 'aiContextStacker.showAllFiles',
-      execute: toggleLogic,
+      execute: () => handleSetPinnedOnly(deps.services.stackProvider, false),
     },
     {
       id: 'aiContextStacker.sortByTokens',
@@ -27,8 +25,9 @@ export function getFilterCommands(deps: CommandDependencies): Command[] {
   ]
 }
 
-function handleTogglePinned(provider: StackProvider): void {
-  const isPinnedOnly = provider.togglePinnedOnly()
+function handleSetPinnedOnly(provider: StackProvider, pinnedOnly: boolean): void {
+  const isPinnedOnly =
+    provider.hasActiveFilters === pinnedOnly ? provider.hasActiveFilters : provider.togglePinnedOnly()
 
   void vscode.commands.executeCommand('setContext', 'aiContextStacker.pinnedOnly', isPinnedOnly)
 

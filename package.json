@@ -606,7 +606,7 @@
         },
         {
           "command": "aiContextStacker.syncExplorerFolder",
-          "when": "resourceScheme == file && resourceFileType == directory",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
           "group": "7_modification@4"
         }
       ],
@@ -945,7 +945,7 @@
         },
         {
           "command": "aiContextStacker.syncFolder",
-          "when": "view == aiContextStackerView && viewItem == stagedFolder",
+          "when": "view == aiContextStackerView && viewItem =~ /^stagedFolder/",
           "group": "2_secondary@1"
         },
         {
@@ -1013,13 +1013,13 @@
         "command": "aiContextStacker.internalToggle",
         "key": "ctrl+space",
         "mac": "ctrl+space",
-        "when": "aiStackerPickerVisible"
+        "when": "aiStackerPickerVisible && aiStackerPickerMultiSelect"
       },
       {
         "command": "aiContextStacker.internalSelectAll",
         "key": "ctrl+a",
         "mac": "cmd+a",
-        "when": "aiStackerPickerVisible"
+        "when": "aiStackerPickerVisible && aiStackerPickerMultiSelect"
       },
       {
         "command": "aiContextStacker.internalNext",

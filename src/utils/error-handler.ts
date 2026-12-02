@@ -3,10 +3,13 @@ import * as vscode from 'vscode'
 import { Logger } from './logger'
 
 export class ErrorHandler {
-  public static safeExecute<T>(commandName: string, action: () => Promise<T>): () => Promise<T | void> {
-    return async () => {
+  public static safeExecute<TArgs extends unknown[], TResult>(
+    commandName: string,
+    action: (...args: TArgs) => Promise<TResult>,
+  ): (...args: TArgs) => Promise<TResult | void> {
+    return async (...args: TArgs) => {
       try {
-        return await action()
+        return await action(...args)
       } catch (error: unknown) {
         this.logAndNotify(commandName, error)
       }

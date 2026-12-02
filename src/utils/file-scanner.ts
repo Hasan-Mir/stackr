@@ -171,6 +171,7 @@ export function pruneNestedFolders(uris: vscode.Uri[]): vscode.Uri[] {
 
 export function isChildOf(parent: vscode.Uri, child: vscode.Uri): boolean {
   if (parent.scheme !== child.scheme) return false
+  if (parent.authority.toLowerCase() !== child.authority.toLowerCase()) return false
 
   let parentPath = parent.fsPath
   let childPath = child.fsPath
@@ -181,7 +182,7 @@ export function isChildOf(parent: vscode.Uri, child: vscode.Uri): boolean {
   }
 
   const relative = path.relative(parentPath, childPath)
-  return !!relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+  return !!relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
 async function processStatBatch(batch: vscode.Uri[], files: vscode.Uri[], folders: vscode.Uri[]): Promise<void> {
@@ -241,12 +242,13 @@ async function safeReadDirectory(rootUri: vscode.Uri, results: vscode.Uri[]): Pr
 
 async function discoverDeepFolders(excludes: string): Promise<vscode.Uri[]> {
   const files = await vscode.workspace.findFiles('**/*', excludes, MAX_DISCOVERY_RESULTS)
-  return files.map((f) => vscode.Uri.file(path.dirname(f.fsPath)))
+  // Use Uri.joinPath(f, '..') instead of Uri.file(dirname) to preserve remote URI schemes/authorities.
+  return files.map((f) => vscode.Uri.joinPath(f, '..'))
 }
 
 function mergeFolderLists(listA: vscode.Uri[], listB: vscode.Uri[]): vscode.Uri[] {
   const unique = new Map<string, vscode.Uri>()
-  const add = (uri: vscode.Uri) => unique.set(uri.fsPath, uri)
+  const add = (uri: vscode.Uri) => unique.set(uri.toString(), uri)
 
   listA.forEach(add)
   listB.forEach(add)

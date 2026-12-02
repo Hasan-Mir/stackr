@@ -15,15 +15,22 @@ export class StateMapper {
     }
 
     tracks.forEach((t) => {
-      state.tracks[t.id] = {
-        id: t.id,
-        name: t.name,
-        items: t.files.map((f) => ({
-          uri: this.compressUri(f.uri),
-          isPinned: !!f.isPinned,
-          isFromFolderAddition: f.isFromFolderAddition,
-        })),
-      }
+      // Use defineProperty so a track ID like "__proto__" defines an own enumerable key
+      // instead of mutating state.tracks's prototype while keeping state.tracks a plain {}.
+      Object.defineProperty(state.tracks, t.id, {
+        value: {
+          id: t.id,
+          name: t.name,
+          items: t.files.map((f) => ({
+            uri: this.compressUri(f.uri),
+            isPinned: !!f.isPinned,
+            isFromFolderAddition: f.isFromFolderAddition,
+          })),
+        },
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
     })
 
     return state
@@ -64,7 +71,10 @@ export class StateMapper {
     const results = await Promise.all(
       candidates.map(async (uri) => {
         try {
-          await vscode.workspace.fs.stat(uri)
+          const stat = await vscode.workspace.fs.stat(uri)
+          if (typeof stat.type === 'number' && (stat.type & vscode.FileType.Directory) !== 0) {
+            return null
+          }
           return uri
         } catch {
           return null
@@ -116,8 +126,14 @@ export class StateMapper {
   }
 
   private static expandToCandidates(pathOrUri: string): vscode.Uri[] {
-    if (pathOrUri.includes('://') || pathOrUri.startsWith('/') || /^[a-zA-Z]:\\/.test(pathOrUri)) {
+    if (pathOrUri.includes('://')) {
       return [vscode.Uri.parse(pathOrUri)]
+    }
+
+    // Use Uri.file for raw OS paths so Windows drive letters ("C:") are not parsed as URI
+    // schemes and "#"/"?" characters in POSIX paths are not truncated as fragment/query.
+    if (pathOrUri.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(pathOrUri)) {
+      return [vscode.Uri.file(pathOrUri)]
     }
 
     const folders = vscode.workspace.workspaceFolders || []
