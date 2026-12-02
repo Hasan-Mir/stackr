@@ -3,7 +3,7 @@ import * as vscode from 'vscode'
 
 import { StackTreeItem, StagedFile } from '../models'
 import { StackProvider } from '../providers'
-import { ClipboardOps, Logger, SelectionResolver } from '../utils'
+import { ClipboardOps, Logger, notifyMissingFiles, partitionAccessibleFiles, SelectionResolver } from '../utils'
 import { resolveTargets } from './add-file-context-menu'
 import { generateContext } from './copy-all'
 import { Command, CommandDependencies } from './types'
@@ -59,19 +59,39 @@ async function executeStackCopy(
     return
   }
 
-  const label = SelectionResolver.getFeedbackLabel(files, provider.getFiles().length)
   const trackName = provider.getActiveTrackName()
 
   const copied = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
       title: asTxtFile ? 'Building .txt file...' : 'Copying files...',
+      cancellable: true,
     },
-    async () => {
-      if (asTxtFile) {
-        return Boolean(await ClipboardOps.copyFilesAsTxtFile(files, { label, trackName }))
+    async (_, token) => {
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return false
       }
-      return await ClipboardOps.copy(files, label)
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return false
+      }
+
+      const label = SelectionResolver.getFeedbackLabel(accessible, provider.getFiles().length)
+      const content = await generateContext(accessible, token)
+      if (content === undefined || token.isCancellationRequested) {
+        return false
+      }
+
+      const ok = asTxtFile
+        ? Boolean(await ClipboardOps.copyAsTxtFile(content, { label, trackName }))
+        : await ClipboardOps.copyText(content, label)
+
+      if (ok) {
+        notifyMissingFiles(missing, provider)
+      }
+      return ok
     },
   )
 

@@ -325,7 +325,20 @@ export class ContentFormatter {
     const relPath = this.getDisplayPath(file.uri)
     if (file.isBinary || isBinaryExtensionPath(relPath)) return 'binary file'
 
-    const stats = await vscode.workspace.fs.stat(file.uri)
+    // Catch stat errors (e.g. FileNotFound after git checkout or external rm) so
+    // a single deleted staged file never aborts formatting the rest of the stack.
+    let stats: vscode.FileStat
+    try {
+      stats = await vscode.workspace.fs.stat(file.uri)
+    } catch (err) {
+      Logger.warn(`Skipped missing or inaccessible file: ${file.uri.fsPath} (${(err as Error).message})`)
+      return 'missing or deleted file'
+    }
+
+    if ((stats.type & vscode.FileType.Directory) !== 0) {
+      return 'directory (not a file)'
+    }
+
     if (stats.size > this.MAX_FILE_SIZE) {
       return `large file (>${this.MAX_FILE_SIZE / 1024 / 1024}MB)`
     }

@@ -9,6 +9,8 @@ import {
   ErrorHandler,
   FormatOptions,
   LARGE_EXPORT_WARNING_BYTES,
+  notifyMissingFiles,
+  partitionAccessibleFiles,
   TokenEstimator,
 } from '../utils'
 import { Command, CommandDependencies } from './types'
@@ -62,13 +64,24 @@ async function handleCopyAll(provider: StackProvider): Promise<void> {
       cancellable: true,
     },
     async (_, token) => {
-      const result = await generateContext(files, token)
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return
+      }
+
+      const result = await generateContext(accessible, token)
 
       if (result !== undefined) {
-        const copied = await ClipboardOps.copyText(result, `${files.length} files`, () => {
+        const copied = await ClipboardOps.copyText(result, `${accessible.length} files`, () => {
           void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
         })
         if (copied) {
+          notifyMissingFiles(missing, provider)
           notifyIfLargeContext(result)
         }
       }
@@ -93,17 +106,28 @@ async function handleCopyAsTxtFile(provider: StackProvider): Promise<void> {
       cancellable: true,
     },
     async (_, token) => {
-      const result = await generateContext(files, token)
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return
+      }
+
+      const result = await generateContext(accessible, token)
 
       if (result !== undefined) {
         const filePath = await ClipboardOps.copyAsTxtFile(result, {
-          label: `${files.length} files`,
+          label: `${accessible.length} files`,
           trackName,
           onSuccess: () => {
             void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
           },
         })
         if (filePath) {
+          notifyMissingFiles(missing, provider)
           notifyIfLargeContext(result)
         }
       }
@@ -131,7 +155,17 @@ async function handleCopyAsSplitTxtFiles(provider: StackProvider): Promise<void>
       cancellable: true,
     },
     async (_, token) => {
-      const result = await ContentFormatter.formatChunks(files, {
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return
+      }
+
+      const result = await ContentFormatter.formatChunks(accessible, {
         token,
         preset: 'splitChunks',
         maxChunkBytes,
@@ -146,13 +180,16 @@ async function handleCopyAsSplitTxtFiles(provider: StackProvider): Promise<void>
         return
       }
 
-      await ClipboardOps.copyChunksAsTxtFiles(result.chunks, {
+      const filePaths = await ClipboardOps.copyChunksAsTxtFiles(result.chunks, {
         label: `${result.totalIncludedFiles} files`,
         trackName,
         onSuccess: () => {
           void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
         },
       })
+      if (filePaths) {
+        notifyMissingFiles(missing, provider)
+      }
     },
   )
 }
@@ -197,15 +234,32 @@ async function handleCopyContextMap(provider: StackProvider): Promise<void> {
 
   const cts = new vscode.CancellationTokenSource()
   try {
-    const result = await generateContext(files, cts.token, {
+    const { accessible, missing } = await partitionAccessibleFiles(files, { token: cts.token })
+    if (cts.token.isCancellationRequested) {
+      return
+    }
+
+    if (accessible.length === 0) {
+      notifyMissingFiles(missing, provider, { allMissing: true })
+      return
+    }
+
+    const result = await generateContext(accessible, cts.token, {
       forceTree: true,
       skipContents: true,
     })
 
     if (result !== undefined) {
-      await ClipboardOps.copyText(result.trimEnd() + '\n', `Context Map (${files.length} files)`, () => {
-        void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
-      })
+      const copied = await ClipboardOps.copyText(
+        result.trimEnd() + '\n',
+        `Context Map (${accessible.length} files)`,
+        () => {
+          void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
+        },
+      )
+      if (copied) {
+        notifyMissingFiles(missing, provider)
+      }
     }
   } finally {
     cts.dispose()

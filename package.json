@@ -458,6 +458,12 @@
         "icon": "$(folder-opened)"
       },
       {
+        "command": "aiContextStacker.removeMissingFiles",
+        "title": "Remove Missing Files",
+        "category": "Stackr",
+        "icon": "$(trash)"
+      },
+      {
         "command": "aiContextStacker.renameTrack",
         "title": "Rename Track...",
         "category": "Stackr",
@@ -769,19 +775,24 @@
           "group": "3_filtering@2"
         },
         {
+          "command": "aiContextStacker.removeMissingFiles",
+          "when": "view == aiContextStackerView && aiContextStacker.hasFiles",
+          "group": "3_filtering@3"
+        },
+        {
           "command": "aiContextStacker.showPinnedOnly",
           "when": "view == aiContextStackerView && !aiContextStacker.pinnedOnly && aiContextStacker.hasPinnedFiles",
-          "group": "3_filtering@3"
+          "group": "3_filtering@4"
         },
         {
           "command": "aiContextStacker.showAllFiles",
           "when": "view == aiContextStackerView && aiContextStacker.pinnedOnly",
-          "group": "3_filtering@4"
+          "group": "3_filtering@5"
         },
         {
           "command": "aiContextStacker.unpinAll",
           "when": "view == aiContextStackerView && aiContextStacker.hasPinnedFiles",
-          "group": "3_filtering@5"
+          "group": "3_filtering@6"
         },
         {
           "//": "--- Staged Files: Overflow Menu (Group 4: Config) ---",
@@ -848,12 +859,12 @@
         {
           "command": "aiContextStacker.sortByTokens",
           "when": "view == aiContextStackerView && aiContextStacker.hasFiles && !aiContextStacker.sortByTokens",
-          "group": "3_filtering@6"
+          "group": "3_filtering@7"
         },
         {
           "command": "aiContextStacker.sortByName",
           "when": "view == aiContextStackerView && aiContextStacker.hasFiles && aiContextStacker.sortByTokens",
-          "group": "3_filtering@7"
+          "group": "3_filtering@8"
         }
       ],
       "view/item/context": [

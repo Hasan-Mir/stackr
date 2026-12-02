@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 
 import { StackProvider } from '../providers'
-import { ClipboardOps, ErrorHandler } from '../utils'
+import { ClipboardOps, ErrorHandler, notifyMissingFiles, partitionAccessibleFiles } from '../utils'
 import { generateContext } from './copy-all'
 import { Command, CommandDependencies } from './types'
 
@@ -34,7 +34,17 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
       cancellable: true,
     },
     async (_, token) => {
-      const content = await generateContext(files, token)
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return
+      }
+
+      const content = await generateContext(accessible, token)
 
       if (content === undefined) {
         return
@@ -49,11 +59,12 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
       // failed or empty copy never causes accidental loss of staged files.
       if (copyMode === 'txtFile') {
         const copiedPath = await ClipboardOps.copyAsTxtFile(content, {
-          label: `${files.length} file(s)`,
+          label: `${accessible.length} file(s)`,
           trackName,
         })
         if (copiedPath) {
           provider.clear()
+          notifyRemainingMissingAfterClear(missing, provider)
         }
         return
       }
@@ -64,7 +75,22 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
 
       await vscode.env.clipboard.writeText(content)
       provider.clear()
-      void vscode.window.showInformationMessage(`Copied and cleared ${files.length} file(s)`)
+      void vscode.window.showInformationMessage(`Copied and cleared ${accessible.length} file(s)`)
+      notifyRemainingMissingAfterClear(missing, provider)
     },
   )
+}
+
+function notifyRemainingMissingAfterClear(missing: ReturnType<StackProvider['getFiles']>, provider: StackProvider): void {
+  if (missing.length === 0) {
+    return
+  }
+  // Unpinned missing files were already cleared by provider.clear(); only
+  // offer "Remove from Stack" if pinned missing files remain in the track.
+  const pinnedMissing = missing.filter((f) => f.isPinned)
+  if (pinnedMissing.length > 0) {
+    notifyMissingFiles(pinnedMissing, provider, { offerRemove: true })
+  } else {
+    notifyMissingFiles(missing, provider, { offerRemove: false })
+  }
 }

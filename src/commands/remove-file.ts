@@ -2,6 +2,7 @@ import * as vscode from 'vscode'
 
 import { StackTreeItem, StagedFile } from '../models'
 import { getDescendantFiles } from '../services'
+import { ErrorHandler, formatMissingFilesSummary, partitionAccessibleFiles } from '../utils'
 import { Command, CommandDependencies } from './types'
 
 export function getRemoveFileCommands(deps: CommandDependencies): Command[] {
@@ -31,6 +32,41 @@ export function getRemoveFileCommands(deps: CommandDependencies): Command[] {
           vscode.window.setStatusBarMessage(`Removed ${filesToRemove.length} files.`, 2000)
         }
       },
+    },
+    {
+      id: 'aiContextStacker.removeMissingFiles',
+      execute: ErrorHandler.safeExecute('Remove Missing Files', async () => {
+        const provider = deps.services.stackProvider
+        const files = provider.getFiles()
+        if (files.length === 0) {
+          void vscode.window.showInformationMessage('Context stack is empty.')
+          return
+        }
+
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: 'Checking for missing files...',
+            cancellable: true,
+          },
+          async (_, token) => {
+            const { missing } = await partitionAccessibleFiles(files, { token })
+            if (token.isCancellationRequested) {
+              return
+            }
+
+            if (missing.length === 0) {
+              void vscode.window.showInformationMessage('No missing or deleted files found in the active stack.')
+              return
+            }
+
+            await provider.removeFiles(missing)
+            const noun = missing.length === 1 ? 'file' : 'files'
+            const summary = formatMissingFilesSummary(missing)
+            void vscode.window.showInformationMessage(`Removed ${missing.length} missing ${noun} from stack (${summary}).`)
+          },
+        )
+      }),
     },
   ]
 }

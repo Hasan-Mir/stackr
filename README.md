@@ -35,6 +35,7 @@ Press <kbd>F1</kbd> and type "Stackr" to see all available commands.
 - **Persistence and portability:** stores tracks in VS Code `workspaceState` or `.vscode/stackr.json` (`storageMode`), plus JSON export/import across devices
 - **Folder syncing:** rescan all staged folders or sync individual folders from their context menu
 - **Auto-sync:** renames and deletes reflect automatically as the project structure changes
+- **Missing-file resilience:** deleted or branch-missing files are skipped cleanly during copy and export with a non-blocking warning and a one-click **Remove from Stack** action (plus a standalone **Remove Missing Files** command)
 - **Multi-root support:** works with GitHub Codespaces, WSL2, and SSH Remote sessions
 
 ### Context tracks
@@ -104,7 +105,7 @@ The most common commands and their default keybindings. Press <kbd>F1</kbd> and 
 Additional commands available from the Command Palette (`Stackr: ...`) and view menus:
 
 - **Staging:** `Add All Open Files`, `Add All Open Files (Exclude Pinned Tabs)`, `Add All Open Files in Active Group`, `Add Open Tabs to Stackr...`, `Add All Git Changed Files`, `Add Git Staged Files`, `Add Git Files Changed vs Branch...`, `Add Files with Problems...`
-- **Search and sorting:** `Search Files in Stack...`, `Sort by Token Count`, `Sort by Name`, `Show Pinned Files Only`, `Show All Files`
+- **Search, cleanup, and sorting:** `Search Files in Stack...`, `Remove Missing Files`, `Sort by Token Count`, `Sort by Name`, `Show Pinned Files Only`, `Show All Files`
 - **Tracks:** `Clear Stack` (per track), `Open All Files in Track`, `Copy to Track...`, `Move to Track...`
 - **Output and portability:** `Copy Stack as .txt File`, `Copy Stack as Split .txt Files`, `Copy Content as .txt File`, `Copy as .txt File by Default`, `Copy Context Map Only`, `Toggle Token Estimation`, `Skip Lockfiles in Export`, `Export Stack as Text...`, `Export Stack as Zip...`, `Export Stackr Data...`, `Import Stackr Data...`
 

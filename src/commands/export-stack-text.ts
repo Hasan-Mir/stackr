@@ -9,6 +9,8 @@ import {
   ErrorHandler,
   ExportPreset,
   LARGE_EXPORT_WARNING_BYTES,
+  notifyMissingFiles,
+  partitionAccessibleFiles,
   TokenEstimator,
 } from '../utils'
 import { Command, CommandDependencies } from './types'
@@ -116,7 +118,17 @@ async function runTextExport(provider: StackProvider, saveUri: vscode.Uri, prese
       cancellable: true,
     },
     async (_, token) => {
-      const result = await ContentFormatter.formatChunks(files, {
+      const { accessible, missing } = await partitionAccessibleFiles(files, { token })
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (accessible.length === 0) {
+        notifyMissingFiles(missing, provider, { allMissing: true })
+        return
+      }
+
+      const result = await ContentFormatter.formatChunks(accessible, {
         token,
         preset,
         maxChunkBytes,
@@ -144,6 +156,8 @@ async function runTextExport(provider: StackProvider, saveUri: vscode.Uri, prese
         writtenNames.push(fileName)
         oversizedFiles.push(...chunk.oversizedFiles)
       }
+
+      notifyMissingFiles(missing, provider)
 
       if (result.chunks.length > 1) {
         const totalKB = (result.chunks.reduce((sum, c) => sum + c.byteLength, 0) / 1024).toFixed(1)
