@@ -95,7 +95,7 @@ suite('File Clipboard (.txt) Test Suite', () => {
 
     test('writeTempTxtFiles creates unique UTF-8 .txt files on repeated invocations', async () => {
       const fixedDate = new Date(2026, 11, 2, 10, 0, 0)
-      const first = await writeTempTxtFiles([{ content: 'hello فارسی\n' }], {
+      const first = await writeTempTxtFiles([{ content: 'hello \u0641\u0627\u0631\u0633\u06cc\n' }], {
         trackName: 'Main Track',
         tempDir,
         now: fixedDate,
@@ -111,7 +111,7 @@ suite('File Clipboard (.txt) Test Suite', () => {
       assert.strictEqual(first.length, 1)
       assert.strictEqual(second.length, 1)
       assert.notStrictEqual(first[0], second[0], 'Each copy must create a brand-new filename')
-      assert.strictEqual(await fs.readFile(first[0], 'utf8'), 'hello فارسی\n')
+      assert.strictEqual(await fs.readFile(first[0], 'utf8'), 'hello \u0641\u0627\u0631\u0633\u06cc\n')
       assert.strictEqual(await fs.readFile(second[0], 'utf8'), 'second copy\n')
     })
 
@@ -186,43 +186,40 @@ suite('File Clipboard (.txt) Test Suite', () => {
       )
     })
 
-    test(
-      'pruneTempTxtFiles removes expired and excess .txt files while preserving keepPaths and non-txt files',
-      async () => {
-        const nowMs = Date.now()
-        const oldFile = path.join(tempDir, 'old.txt')
-        const midFile = path.join(tempDir, 'mid.txt')
-        const recentFile = path.join(tempDir, 'recent.txt')
-        const keepOldFile = path.join(tempDir, 'keep-old.txt')
-        const nonTxtFile = path.join(tempDir, 'notes.md')
+    test('pruneTempTxtFiles removes expired and excess .txt files while preserving keepPaths and non-txt files', async () => {
+      const nowMs = Date.now()
+      const oldFile = path.join(tempDir, 'old.txt')
+      const midFile = path.join(tempDir, 'mid.txt')
+      const recentFile = path.join(tempDir, 'recent.txt')
+      const keepOldFile = path.join(tempDir, 'keep-old.txt')
+      const nonTxtFile = path.join(tempDir, 'notes.md')
 
-        await fs.writeFile(oldFile, 'old', 'utf8')
-        await fs.writeFile(midFile, 'mid', 'utf8')
-        await fs.writeFile(recentFile, 'recent', 'utf8')
-        await fs.writeFile(keepOldFile, 'keep', 'utf8')
-        await fs.writeFile(nonTxtFile, 'markdown', 'utf8')
+      await fs.writeFile(oldFile, 'old', 'utf8')
+      await fs.writeFile(midFile, 'mid', 'utf8')
+      await fs.writeFile(recentFile, 'recent', 'utf8')
+      await fs.writeFile(keepOldFile, 'keep', 'utf8')
+      await fs.writeFile(nonTxtFile, 'markdown', 'utf8')
 
-        const twoDaysAgo = new Date(nowMs - 48 * 60 * 60 * 1000)
-        const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000)
-        const oneMinuteAgo = new Date(nowMs - 60 * 1000)
+      const twoDaysAgo = new Date(nowMs - 48 * 60 * 60 * 1000)
+      const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000)
+      const oneMinuteAgo = new Date(nowMs - 60 * 1000)
 
-        await fs.utimes(oldFile, twoDaysAgo, twoDaysAgo)
-        await fs.utimes(keepOldFile, twoDaysAgo, twoDaysAgo)
-        await fs.utimes(midFile, twoHoursAgo, twoHoursAgo)
-        await fs.utimes(recentFile, oneMinuteAgo, oneMinuteAgo)
+      await fs.utimes(oldFile, twoDaysAgo, twoDaysAgo)
+      await fs.utimes(keepOldFile, twoDaysAgo, twoDaysAgo)
+      await fs.utimes(midFile, twoHoursAgo, twoHoursAgo)
+      await fs.utimes(recentFile, oneMinuteAgo, oneMinuteAgo)
 
-        const deleted = await pruneTempTxtFiles(tempDir, {
-          maxAgeMs: 24 * 60 * 60 * 1000,
-          maxFiles: 1,
-          keepPaths: [keepOldFile],
-          nowMs,
-        })
+      const deleted = await pruneTempTxtFiles(tempDir, {
+        maxAgeMs: 24 * 60 * 60 * 1000,
+        maxFiles: 1,
+        keepPaths: [keepOldFile],
+        nowMs,
+      })
 
-        assert.strictEqual(deleted, 2, 'Should delete old.txt (expired) and mid.txt (over maxFiles)')
-        const remaining = (await fs.readdir(tempDir)).sort()
-        assert.deepStrictEqual(remaining, ['keep-old.txt', 'notes.md', 'recent.txt'])
-      },
-    )
+      assert.strictEqual(deleted, 2, 'Should delete old.txt (expired) and mid.txt (over maxFiles)')
+      const remaining = (await fs.readdir(tempDir)).sort()
+      assert.deepStrictEqual(remaining, ['keep-old.txt', 'notes.md', 'recent.txt'])
+    })
 
     test('pruneTempTxtFiles ignores symlinks and handles missing directories safely', async () => {
       const targetFile = path.join(tempDir, 'outside.txt')

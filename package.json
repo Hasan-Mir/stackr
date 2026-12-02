@@ -1156,7 +1156,7 @@
     "check:format": "prettier --check --ignore-path .gitignore . && shfmt --diff --indent 2 scripts/",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix --max-warnings 0",
-    "check:spell": "cspell '**' --no-progress --color --show-context",
+    "check:spell": "cspell \"**\" --no-progress --color --show-context",
     "check:shell": "find scripts -name '*.sh' -exec shellcheck --severity=warning {} +",
     "check": "./scripts/verify.sh",
     "verify": "./scripts/verify.sh",

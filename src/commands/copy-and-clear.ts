@@ -81,7 +81,10 @@ async function handleCopyAndClear(provider: StackProvider): Promise<void> {
   )
 }
 
-function notifyRemainingMissingAfterClear(missing: ReturnType<StackProvider['getFiles']>, provider: StackProvider): void {
+function notifyRemainingMissingAfterClear(
+  missing: ReturnType<StackProvider['getFiles']>,
+  provider: StackProvider,
+): void {
   if (missing.length === 0) {
     return
   }

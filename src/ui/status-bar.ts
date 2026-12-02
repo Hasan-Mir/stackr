@@ -85,9 +85,7 @@ export class StackerStatusBar implements vscode.Disposable {
     const isAnalyzing = this.provider.analysisEngine.isAnalyzing
     const isTxtFileMode = ClipboardOps.getDefaultCopyMode() === 'txtFile'
     const modeSuffix = isTxtFileMode ? ' [txt]' : ''
-    const copyActionLine = isTxtFileMode
-      ? `$(file-text) Click to Copy Stack as .txt File`
-      : `$(copy) Click to Copy All`
+    const copyActionLine = isTxtFileMode ? `$(file-text) Click to Copy Stack as .txt File` : `$(copy) Click to Copy All`
 
     if (!estimationEnabled) {
       this.item.text = `$(layers) ${trackName} (${files.length} ${files.length === 1 ? 'file' : 'files'})${modeSuffix}`

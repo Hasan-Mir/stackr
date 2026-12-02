@@ -247,7 +247,7 @@ suite('Stackr New Features Test Suite', () => {
     test('scoreFuzzyMatch matches subsequence lpag against LandingPage.tsx and path queries', () => {
       const target = 'docs/src/LandingPage.tsx'
       const landingScore = scoreFuzzyMatch('lpag', target)
-      const unrelatedScore = scoreFuzzyMatch('lpag', 'packages/cli/package.json')
+      const unrelatedScore = scoreFuzzyMatch('lpag', 'packages/core/index.ts')
 
       assert.ok(landingScore !== undefined, 'lpag should match LandingPage.tsx')
       assert.strictEqual(unrelatedScore, undefined)

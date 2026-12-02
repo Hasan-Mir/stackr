@@ -79,7 +79,8 @@ async function pickExportPreset(): Promise<ExportPreset | undefined> {
     {
       label: '$(code) Source Only (exclude tests & docs)',
       description: 'Highest signal-to-noise ratio',
-      detail: 'Includes manifests, configs, and production source directories while excluding tests, docs, and lockfiles.',
+      detail:
+        'Includes manifests, configs, and production source directories while excluding tests, docs, and lockfiles.',
       preset: 'sourceOnly',
     },
     {
@@ -105,11 +106,7 @@ async function runTextExport(provider: StackProvider, saveUri: vscode.Uri, prese
   const configuredMaxChunkBytes = cfg.get<number>('export.maxChunkBytes', DEFAULT_MAX_CHUNK_BYTES)
 
   const maxChunkBytes =
-    preset === 'splitChunks'
-      ? configuredMaxChunkBytes > 0
-        ? configuredMaxChunkBytes
-        : DEFAULT_MAX_CHUNK_BYTES
-      : 0
+    preset === 'splitChunks' ? (configuredMaxChunkBytes > 0 ? configuredMaxChunkBytes : DEFAULT_MAX_CHUNK_BYTES) : 0
 
   await vscode.window.withProgress(
     {

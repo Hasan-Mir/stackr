@@ -3,7 +3,6 @@ import * as crypto from 'crypto'
 import * as fs from 'fs/promises'
 import * as os from 'os'
 import * as path from 'path'
-import { pathToFileURL } from 'url'
 
 export type CopyMode = 'text' | 'txtFile'
 
@@ -182,10 +181,7 @@ export function buildUniqueTxtFileName(
  * (`flag: 'wx'`) so every invocation is guaranteed to produce brand-new paths,
  * then prunes expired temp files on a best-effort basis.
  */
-export async function writeTempTxtFiles(
-  entries: TempTxtEntry[],
-  options: WriteTempTxtOptions = {},
-): Promise<string[]> {
+export async function writeTempTxtFiles(entries: TempTxtEntry[], options: WriteTempTxtOptions = {}): Promise<string[]> {
   if (entries.length === 0) {
     throw new FileClipboardError('EMPTY_PATHS', 'No text entries provided to write.')
   }
@@ -347,7 +343,9 @@ export function buildOsClipboardCommands(
     throw new FileClipboardError('EMPTY_PATHS', 'At least one file path is required to copy to clipboard.')
   }
 
-  const resolvedPaths = filePaths.map((p) => path.resolve(p))
+  // Resolve with target-platform path semantics so cross-platform command
+  // builders remain deterministic regardless of the host OS running unit tests.
+  const resolvedPaths = filePaths.map((p) => (platform === 'win32' ? path.win32.resolve(p) : path.posix.resolve(p)))
 
   if (platform === 'win32') {
     // ⚠️ INVARIANT: Clipboard.SetFileDropList requires -STA for OLE access.
@@ -410,7 +408,7 @@ export function buildOsClipboardCommands(
       )
     }
 
-    const uris = resolvedPaths.map((p) => pathToFileURL(p).href)
+    const uris = resolvedPaths.map((p) => toPosixFileUrl(p))
     const uriListPayload = `${uris.join('\r\n')}\r\n`
     const commands: SpawnCommandSpec[] = []
 
@@ -573,4 +571,9 @@ async function cleanupFilesSilently(filePaths: string[]): Promise<void> {
       }
     }),
   )
+}
+
+function toPosixFileUrl(posixAbsPath: string): string {
+  const normalized = posixAbsPath.startsWith('/') ? posixAbsPath : `/${posixAbsPath}`
+  return `file://${normalized.split('/').map(encodeURIComponent).join('/')}`
 }

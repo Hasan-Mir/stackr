@@ -206,6 +206,7 @@ suite('Export Planner & ContentFormatter Test Suite', () => {
 
     test('ContentFormatter skips lockfiles and binaries and stops on whole-file boundary with omitted summary', async () => {
       const sandbox = sinon.createSandbox()
+      const originalFs = vscode.workspace.fs
       try {
         const fakeContents = new Map<string, Uint8Array>([
           ['/ws/package.json', new TextEncoder().encode('{"name":"demo"}\n')],
@@ -219,12 +220,22 @@ suite('Export Planner & ContentFormatter Test Suite', () => {
           const fsPath = typeof uri === 'string' ? uri : uri.path
           return fsPath.replace(/^\/ws\//, '')
         })
-        sandbox.stub(vscode.workspace.fs, 'stat').callsFake(async (uri) => {
-          const data = fakeContents.get(uri.path) ?? new Uint8Array(0)
-          return { type: vscode.FileType.File, ctime: 0, mtime: 0, size: data.length }
-        })
-        sandbox.stub(vscode.workspace.fs, 'readFile').callsFake(async (uri) => {
-          return fakeContents.get(uri.path) ?? new Uint8Array(0)
+        // VS Code freezes vscode.workspace.fs methods as non-configurable/non-writable,
+        // so replace the fs property with a mock object and restore originalFs in finally.
+        const mockFs = {
+          ...originalFs,
+          stat: sandbox.stub().callsFake(async (uri: vscode.Uri) => {
+            const data = fakeContents.get(uri.path) ?? new Uint8Array(0)
+            return { type: vscode.FileType.File, ctime: 0, mtime: 0, size: data.length }
+          }),
+          readFile: sandbox.stub().callsFake(async (uri: vscode.Uri) => {
+            return fakeContents.get(uri.path) ?? new Uint8Array(0)
+          }),
+        }
+        Object.defineProperty(vscode.workspace, 'fs', {
+          writable: true,
+          configurable: true,
+          value: mockFs,
         })
 
         const files: StagedFile[] = [
@@ -255,6 +266,11 @@ suite('Export Planner & ContentFormatter Test Suite', () => {
         assert.ok(output.includes('Omitted'), 'Should append omitted file summary')
         assert.ok(output.includes('> - docs/guide.md'), 'Summary should list omitted file path')
       } finally {
+        Object.defineProperty(vscode.workspace, 'fs', {
+          writable: true,
+          configurable: true,
+          value: originalFs,
+        })
         sandbox.restore()
       }
     })

@@ -63,7 +63,9 @@ export function getRemoveFileCommands(deps: CommandDependencies): Command[] {
             await provider.removeFiles(missing)
             const noun = missing.length === 1 ? 'file' : 'files'
             const summary = formatMissingFilesSummary(missing)
-            void vscode.window.showInformationMessage(`Removed ${missing.length} missing ${noun} from stack (${summary}).`)
+            void vscode.window.showInformationMessage(
+              `Removed ${missing.length} missing ${noun} from stack (${summary}).`,
+            )
           },
         )
       }),

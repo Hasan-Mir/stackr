@@ -122,8 +122,7 @@ const MANIFEST_BASENAME_PATTERNS = [
 const CORE_SOURCE_DIR_RE =
   /^(?:(?:packages|apps|services|modules|libs)\/[^/]+\/)?(?:src|lib|app|core|server|client|internal|cmd|pkg)\//i
 
-const TEST_DIR_RE =
-  /(?:^|\/)(?:test|tests|__tests__|__mocks__|spec|specs|e2e|cypress|playwright)\//i
+const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|spec|specs|e2e|cypress|playwright)\//i
 
 const TEST_FILE_RE =
   /(?:\.(?:test|spec|e2e|integration|unit)\.[^./]+|(?:^|\/)(?:test_[^/]+|[^/]+_test\.[^./]+|[^/]+-stub\.[^./]+))$/i
@@ -481,8 +480,7 @@ export function planExportChunks(items: ExportFileItem[], options: ChunkPlanOpti
   const totalParts = groups.length
   return groups.map((group, idx) => {
     const partNumber = idx + 1
-    const oversizedFiles =
-      group.length === 1 && group[0].byteLength > maxBytes ? [group[0].relPath] : []
+    const oversizedFiles = group.length === 1 && group[0].byteLength > maxBytes ? [group[0].relPath] : []
     const content = renderPartDocument(partNumber, totalParts, group, items.length, options, oversizedFiles)
     return {
       partNumber,

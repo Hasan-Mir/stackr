@@ -11,6 +11,7 @@ suite('HydrationService Suite', () => {
   let persistenceStub: sinon.SinonStubbedInstance<PersistenceService>
   let hydration: HydrationService
   let fsStatStub: sinon.SinonStub
+  let originalFs: vscode.FileSystem
 
   const root1 = vscode.Uri.file('/root1')
   const root2 = vscode.Uri.file('/root2')
@@ -36,9 +37,10 @@ suite('HydrationService Suite', () => {
       isWritableFileSystem: () => true,
     }
 
-    const originalFs = vscode.workspace.fs
+    originalFs = vscode.workspace.fs
     Object.defineProperty(vscode.workspace, 'fs', {
       writable: true,
+      configurable: true,
       value: mockFs,
     })
 
@@ -47,6 +49,11 @@ suite('HydrationService Suite', () => {
   })
 
   teardown(() => {
+    Object.defineProperty(vscode.workspace, 'fs', {
+      writable: true,
+      configurable: true,
+      value: originalFs,
+    })
     sandbox.restore()
   })
 
