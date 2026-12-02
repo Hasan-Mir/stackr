@@ -5,6 +5,7 @@ import { StackProvider } from '../providers'
 import {
   ClipboardOps,
   ContentFormatter,
+  DEFAULT_MAX_CHUNK_BYTES,
   ErrorHandler,
   FormatOptions,
   LARGE_EXPORT_WARNING_BYTES,
@@ -21,6 +22,18 @@ export function getCopyAllCommands(deps: CommandDependencies): Command[] {
       }),
     },
     {
+      id: 'aiContextStacker.copyAsTxtFile',
+      execute: ErrorHandler.safeExecute('Copy Stack as .txt File', async () => {
+        await handleCopyAsTxtFile(deps.services.stackProvider)
+      }),
+    },
+    {
+      id: 'aiContextStacker.copyAsSplitTxtFiles',
+      execute: ErrorHandler.safeExecute('Copy Stack as Split .txt Files', async () => {
+        await handleCopyAsSplitTxtFiles(deps.services.stackProvider)
+      }),
+    },
+    {
       id: 'aiContextStacker.copyContextMap',
       execute: ErrorHandler.safeExecute('Copy Context Map', async () => {
         await handleCopyContextMap(deps.services.stackProvider)
@@ -30,6 +43,11 @@ export function getCopyAllCommands(deps: CommandDependencies): Command[] {
 }
 
 async function handleCopyAll(provider: StackProvider): Promise<void> {
+  if (ClipboardOps.getDefaultCopyMode() === 'txtFile') {
+    await handleCopyAsTxtFile(provider)
+    return
+  }
+
   const files = provider.getFiles() as StagedFile[]
 
   if (files.length === 0) {
@@ -47,11 +65,94 @@ async function handleCopyAll(provider: StackProvider): Promise<void> {
       const result = await generateContext(files, token)
 
       if (result !== undefined) {
-        await ClipboardOps.copyText(result, `${files.length} files`, () => {
+        const copied = await ClipboardOps.copyText(result, `${files.length} files`, () => {
           void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
         })
-        notifyIfLargeContext(result)
+        if (copied) {
+          notifyIfLargeContext(result)
+        }
       }
+    },
+  )
+}
+
+async function handleCopyAsTxtFile(provider: StackProvider): Promise<void> {
+  const files = provider.getFiles() as StagedFile[]
+
+  if (files.length === 0) {
+    void vscode.window.showInformationMessage('Context stack is empty.')
+    return
+  }
+
+  const trackName = provider.getActiveTrackName()
+
+  await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: 'Building .txt Context File...',
+      cancellable: true,
+    },
+    async (_, token) => {
+      const result = await generateContext(files, token)
+
+      if (result !== undefined) {
+        const filePath = await ClipboardOps.copyAsTxtFile(result, {
+          label: `${files.length} files`,
+          trackName,
+          onSuccess: () => {
+            void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
+          },
+        })
+        if (filePath) {
+          notifyIfLargeContext(result)
+        }
+      }
+    },
+  )
+}
+
+async function handleCopyAsSplitTxtFiles(provider: StackProvider): Promise<void> {
+  const files = provider.getFiles() as StagedFile[]
+
+  if (files.length === 0) {
+    void vscode.window.showInformationMessage('Context stack is empty.')
+    return
+  }
+
+  const trackName = provider.getActiveTrackName()
+  const cfg = vscode.workspace.getConfiguration('aiContextStacker')
+  const configuredMaxChunkBytes = cfg.get<number>('export.maxChunkBytes', DEFAULT_MAX_CHUNK_BYTES)
+  const maxChunkBytes = configuredMaxChunkBytes > 0 ? configuredMaxChunkBytes : DEFAULT_MAX_CHUNK_BYTES
+
+  await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: 'Building Split .txt Context Files...',
+      cancellable: true,
+    },
+    async (_, token) => {
+      const result = await ContentFormatter.formatChunks(files, {
+        token,
+        preset: 'splitChunks',
+        maxChunkBytes,
+      })
+
+      if (token.isCancellationRequested) {
+        return
+      }
+
+      if (result.chunks.length === 0) {
+        void vscode.window.showWarningMessage('No files matched for split .txt clipboard copy.')
+        return
+      }
+
+      await ClipboardOps.copyChunksAsTxtFiles(result.chunks, {
+        label: `${result.totalIncludedFiles} files`,
+        trackName,
+        onSuccess: () => {
+          void vscode.commands.executeCommand('aiContextStacker.statusBar.showSuccess')
+        },
+      })
     },
   )
 }
@@ -64,17 +165,21 @@ function notifyIfLargeContext(content: string): void {
 
   const sizeKB = (byteLength / 1024).toFixed(1)
   const tokensLabel = TokenEstimator.format(TokenEstimator.measure(content))
+  const copySplitAction = 'Copy as Split .txt Files'
   const splitAction = 'Export as Split Chunks...'
   const sourceOnlyAction = 'Export Source Only...'
 
   void vscode.window
     .showWarningMessage(
       `Copied context is ${sizeKB} KB (${tokensLabel}), which may be truncated by LLM single-file attachment limits (~150 KB).`,
+      copySplitAction,
       splitAction,
       sourceOnlyAction,
     )
     .then((selection) => {
-      if (selection === splitAction) {
+      if (selection === copySplitAction) {
+        void vscode.commands.executeCommand('aiContextStacker.copyAsSplitTxtFiles')
+      } else if (selection === splitAction) {
         void vscode.commands.executeCommand('aiContextStacker.exportStackText', 'splitChunks')
       } else if (selection === sourceOnlyAction) {
         void vscode.commands.executeCommand('aiContextStacker.exportStackText', 'sourceOnly')

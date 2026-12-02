@@ -1,6 +1,7 @@
 import * as vscode from 'vscode'
 
 import { StackProvider } from '../providers'
+import { ClipboardOps } from '../utils'
 
 export class StackerStatusBar implements vscode.Disposable {
   private item: vscode.StatusBarItem
@@ -22,12 +23,17 @@ export class StackerStatusBar implements vscode.Disposable {
 
     const treeListener = contextStackProvider.onDidChangeTreeData(() => this.scheduleUpdate())
     const analysisListener = contextStackProvider.analysisEngine.onDidStatusChange(() => this.scheduleUpdate())
+    const configListener = vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('aiContextStacker.copyMode')) {
+        this.scheduleUpdate()
+      }
+    })
 
     const successCommand = vscode.commands.registerCommand('aiContextStacker.statusBar.showSuccess', () =>
       this.showSuccess(),
     )
 
-    this._disposables.push(this.item, treeListener, analysisListener, successCommand)
+    this._disposables.push(this.item, treeListener, analysisListener, configListener, successCommand)
     extensionContext.subscriptions.push(this.item)
 
     this.update()
@@ -77,15 +83,21 @@ export class StackerStatusBar implements vscode.Disposable {
     const trackName = this.provider.getActiveTrackName()
     const estimationEnabled = this.provider.analysisEngine.isTokenEstimationEnabled
     const isAnalyzing = this.provider.analysisEngine.isAnalyzing
+    const isTxtFileMode = ClipboardOps.getDefaultCopyMode() === 'txtFile'
+    const modeSuffix = isTxtFileMode ? ' [txt]' : ''
+    const copyActionLine = isTxtFileMode
+      ? `$(file-text) Click to Copy Stack as .txt File`
+      : `$(copy) Click to Copy All`
 
     if (!estimationEnabled) {
-      this.item.text = `$(layers) ${trackName} (${files.length} ${files.length === 1 ? 'file' : 'files'})`
+      this.item.text = `$(layers) ${trackName} (${files.length} ${files.length === 1 ? 'file' : 'files'})${modeSuffix}`
       this.item.tooltip = new vscode.MarkdownString(
         `**Active Track:** ${trackName}\n\n` +
           `**Status:** Ready\n` +
           `**Files:** ${files.length} staged\n` +
-          `**Tokens:** Disabled\n\n` +
-          `$(copy) Click to Copy All\n` +
+          `**Tokens:** Disabled\n` +
+          `**Copy Mode:** ${isTxtFileMode ? '.txt File' : 'Plain Text'}\n\n` +
+          `${copyActionLine}\n` +
           `$(layers) Use View Title icons to Switch Track`,
       )
     } else {
@@ -93,17 +105,18 @@ export class StackerStatusBar implements vscode.Disposable {
       const formattedTokens = this.provider.formatTokenCount(totalTokens)
 
       if (isAnalyzing) {
-        this.item.text = `$(sync~spin) Analyzing... ${trackName} (${formattedTokens})`
+        this.item.text = `$(sync~spin) Analyzing... ${trackName} (${formattedTokens})${modeSuffix}`
       } else {
-        this.item.text = `$(layers) ${trackName} (${formattedTokens})`
+        this.item.text = `$(layers) ${trackName} (${formattedTokens})${modeSuffix}`
       }
 
       this.item.tooltip = new vscode.MarkdownString(
         `**Active Track:** ${trackName}\n\n` +
           `**Status:** ${isAnalyzing ? 'Analyzing...' : 'Ready'}\n` +
           `**Files:** ${files.length} staged\n` +
-          `**Tokens:** ${formattedTokens}\n\n` +
-          `$(copy) Click to Copy All\n` +
+          `**Tokens:** ${formattedTokens}\n` +
+          `**Copy Mode:** ${isTxtFileMode ? '.txt File' : 'Plain Text'}\n\n` +
+          `${copyActionLine}\n` +
           `$(layers) Use View Title icons to Switch Track`,
       )
     }

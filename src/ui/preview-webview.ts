@@ -17,6 +17,8 @@ export class PreviewWebview {
   private readonly _panel: vscode.WebviewPanel
   private _disposables: vscode.Disposable[] = []
   private _updateTimeout: NodeJS.Timeout | undefined
+  private _isDisposed = false
+  private _updateSeq = 0
 
   private constructor(
     panel: vscode.WebviewPanel,
@@ -51,6 +53,8 @@ export class PreviewWebview {
   }
 
   public dispose(): void {
+    if (this._isDisposed) return
+    this._isDisposed = true
     PreviewWebview.currentPanel = undefined
     if (this._updateTimeout) clearTimeout(this._updateTimeout)
     this._panel.dispose()
@@ -62,7 +66,7 @@ export class PreviewWebview {
   private registerListeners(): void {
     this._provider.onDidChangeTreeData(() => this.scheduleUpdate(), null, this._disposables)
 
-    this._panel.webview.onDidReceiveMessage((m: IWebviewMessage) => this.handleMsg(m), null, this._disposables)
+    this._panel.webview.onDidReceiveMessage((m: IWebviewMessage) => void this.handleMsg(m), null, this._disposables)
 
     vscode.workspace.onDidChangeConfiguration(
       (e) => {
@@ -89,7 +93,11 @@ export class PreviewWebview {
   }
 
   private async update(): Promise<void> {
-    if (!this._panel.visible) return
+    if (this._isDisposed || !this._panel.visible) return
+
+    // Guard async renders with a monotonic sequence number so an older slow
+    // format never overwrites a newer update or writes to a disposed webview.
+    const seq = ++this._updateSeq
 
     try {
       const files = this._provider.getFiles()
@@ -99,17 +107,41 @@ export class PreviewWebview {
         content = await ContentFormatter.format(files)
       }
 
+      if (this._isDisposed || seq !== this._updateSeq) return
+
       const html = await WebviewFactory.generateHtml(this._panel.webview, this._extensionUri, content)
+
+      if (this._isDisposed || seq !== this._updateSeq) return
+
       this._panel.webview.html = html
     } catch (error) {
+      if (this._isDisposed) return
       Logger.error('Failed to update preview webview', error)
       void vscode.window.showErrorMessage('Preview update failed.')
     }
   }
 
-  private handleMsg(message: IWebviewMessage): void {
+  private async handleMsg(message: IWebviewMessage): Promise<void> {
+    let success = false
     if (message.command === 'copy') {
-      void ClipboardOps.copyText(message.text, 'Preview Content')
+      success = await ClipboardOps.copyText(message.text, 'Preview Content')
+    } else if (message.command === 'copyAsTxtFile') {
+      success = Boolean(
+        await ClipboardOps.copyAsTxtFile(message.text, {
+          label: 'Preview Content',
+          trackName: this._provider.getActiveTrackName(),
+        }),
+      )
+    } else {
+      return
+    }
+
+    if (!this._isDisposed) {
+      void this._panel.webview.postMessage({
+        command: 'copyResult',
+        sourceCommand: message.command,
+        success,
+      })
     }
   }
 }

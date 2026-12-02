@@ -31,6 +31,10 @@ export class ContextKeyService implements vscode.Disposable {
     this.set('aiContextStacker.skipLockfiles', skip)
   }
 
+  public updateCopyAsTxtFileMode(active: boolean): void {
+    this.set('aiContextStacker.copyAsTxtFileMode', active)
+  }
+
   public updateEnableTokenEstimation(enabled: boolean): void {
     this.set('aiContextStacker.enableTokenEstimation', enabled)
   }

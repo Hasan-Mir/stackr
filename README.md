@@ -17,8 +17,8 @@ Prepare file context and directory maps for models like ChatGPT, Claude, or Gemi
 3. **Stage files** by dragging them into the Staged Files panel, or right-click any file in the Explorer to add it directly.
 4. **Quick add** files with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Cmd</kbd>+<kbd>Opt</kbd>+<kbd>A</kbd>. Use <kbd>Ctrl</kbd>+<kbd>A</kbd> to select all or <kbd>Ctrl</kbd>+<kbd>Space</kbd> to toggle individual items in the picker.
 5. **Preview** the context with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>.
-6. **Copy** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> when focused on the Staged Files view.
-7. **Paste** into the model.
+6. **Copy** as text with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>, or **copy as a `.txt` file** with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> / <kbd>Cmd</kbd>+<kbd>Opt</kbd>+<kbd>C</kbd> when focused on the Staged Files view.
+7. **Paste** into the model (or Desktop / File Explorer / Finder when using `.txt` file copy).
 
 Press <kbd>F1</kbd> and type "Stackr" to see all available commands.
 
@@ -55,7 +55,7 @@ Create separate tracks for different tasks, for example "Bug Fix #123" or "Refac
 - Sort staged files by name or by token count (highest first) while keeping pinned items at the top
 - Press <kbd>Space</kbd> to toggle pin on selected files
 
-### Context map and export
+### Context map, file clipboard, and export
 
 Copied output optionally includes an ASCII directory tree:
 
@@ -69,6 +69,10 @@ Copied output optionally includes an ASCII directory tree:
     └── api.ts
 ```
 
+- **Copy Stack as `.txt` File:** writes the formatted stack to a uniquely named temporary `.txt` file (`<track>-<YYYYMMDD-HHmmss>-<hex>.txt`) and places the actual file onto the OS clipboard so pasting into Gemini, ChatGPT, Claude, Desktop, File Explorer, or Finder attaches or pastes the `.txt` file directly. Every copy generates a fresh filename so repeated uploads never overwrite earlier attachments in chat history. Old temporary files are pruned automatically.
+- **Copy Stack as Split `.txt` Files:** splits large stacks on whole-file boundaries (using `export.maxChunkBytes`) into uniquely named part `.txt` files and copies all parts to the OS file clipboard in one action.
+- **Copy Selection as `.txt` File & Preview Button:** right-click any staged file or folder to copy only that selection as a unique `.txt` file, or use the **Copy as `.txt` File** button inside **Preview Context**.
+- **Default `.txt` File Copy Mode:** toggle **Copy as `.txt` File by Default** (or set `aiContextStacker.copyMode` to `"txtFile"`) to make `Copy Stack`, `Copy Content`, `Copy Content for Stackr`, `Copy and Clear Stack`, and Status Bar clicks copy a unique `.txt` file by default.
 - **Copy Context Map Only:** copy just the ASCII tree without reading file contents
 - **Export Stack as Text:** export staged files as priority-ordered, size-bounded `.txt` chunks (split on whole-file boundaries) with QuickPick presets (split chunks, source-only, or all tracked files)
 - **Export Stack as Zip:** package all staged files into a `.zip` archive mirroring their workspace paths
@@ -87,6 +91,7 @@ The most common commands and their default keybindings. Press <kbd>F1</kbd> and 
 | Command                   | Description                                        | Keybinding                                                                                   |
 | :------------------------ | :------------------------------------------------- | :------------------------------------------------------------------------------------------- |
 | `Copy Stack`              | Copy all staged content respecting active filters. | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> |
+| `Copy Stack as .txt File` | Copy stack as a uniquely named temp `.txt` file.   | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> / <kbd>Cmd</kbd>+<kbd>Opt</kbd>+<kbd>C</kbd>     |
 | `Copy and Clear Stack`    | Copy context then clear unpinned files.            | <kbd>Ctrl</kbd>+<kbd>X</kbd> / <kbd>Cmd</kbd>+<kbd>X</kbd> (when focused)                    |
 | `Preview Context`         | Open a Markdown preview of the current stack.      | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
 | `Add Files...`            | Open the file picker.                              | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Cmd</kbd>+<kbd>Opt</kbd>+<kbd>A</kbd>     |
@@ -101,32 +106,34 @@ Additional commands available from the Command Palette (`Stackr: ...`) and view 
 - **Staging:** `Add All Open Files`, `Add All Open Files (Exclude Pinned Tabs)`, `Add All Open Files in Active Group`, `Add Open Tabs to Stackr...`, `Add All Git Changed Files`, `Add Git Staged Files`, `Add Git Files Changed vs Branch...`, `Add Files with Problems...`
 - **Search and sorting:** `Search Files in Stack...`, `Sort by Token Count`, `Sort by Name`, `Show Pinned Files Only`, `Show All Files`
 - **Tracks:** `Clear Stack` (per track), `Open All Files in Track`, `Copy to Track...`, `Move to Track...`
-- **Output and portability:** `Copy Context Map Only`, `Toggle Token Estimation`, `Skip Lockfiles in Export`, `Export Stack as Text...`, `Export Stack as Zip...`, `Export Stackr Data...`, `Import Stackr Data...`
+- **Output and portability:** `Copy Stack as .txt File`, `Copy Stack as Split .txt Files`, `Copy Content as .txt File`, `Copy as .txt File by Default`, `Copy Context Map Only`, `Toggle Token Estimation`, `Skip Lockfiles in Export`, `Export Stack as Text...`, `Export Stack as Zip...`, `Export Stackr Data...`, `Import Stackr Data...`
 
 ## Settings
 
 All settings are prefixed with `aiContextStacker` in `settings.json`.
 
-| Setting                                   | Default           | Description                                                                    |
-| :---------------------------------------- | :---------------- | :----------------------------------------------------------------------------- |
-| `aiContextStacker.autoReveal`             | `true`            | Automatically reveal and select the active editor file in Staged Files.        |
-| `aiContextStacker.enableTokenEstimation`  | `true`            | Estimate token counts for staged files. Disable to skip reading contents.      |
-| `aiContextStacker.storageMode`            | `workspaceState`  | Persist tracks in `workspaceState` or `.vscode/stackr.json` (`workspaceFile`). |
-| `aiContextStacker.sortOrder`              | `name`            | Sort staged items by `name` or `tokensDesc` (pinned items stay first).         |
-| `aiContextStacker.excludes`               | `[]`              | Glob patterns to exclude from file operations.                                 |
-| `aiContextStacker.defaultExcludes`        | Built-in globs    | Base exclude patterns (`node_modules`, `.git`, `dist`, lock files, etc.).      |
-| `aiContextStacker.largeFileThreshold`     | `5000`            | Token count for the amber warning. Red at 2x this value.                       |
-| `aiContextStacker.showTreeMap`            | `true`            | Include the ASCII directory tree in copied output.                             |
-| `aiContextStacker.showTreeMapHeader`      | `true`            | Show the header above the tree map.                                            |
-| `aiContextStacker.treeMapText`            | `# Context Map`   | Custom header text for the tree map.                                           |
-| `aiContextStacker.includeFileContents`    | `true`            | Include file contents in copied output.                                        |
-| `aiContextStacker.showFileContentsHeader` | `true`            | Show the header above file contents.                                           |
-| `aiContextStacker.fileContentsText`       | `# File Contents` | Custom header text for file contents.                                          |
-| `aiContextStacker.export.maxChunkBytes`   | `140000`          | Max UTF-8 bytes per exported text chunk (`0` for a single unbounded file).     |
-| `aiContextStacker.export.excludePatterns` | `[]`              | Additional glob patterns excluded from text context exports.                   |
-| `aiContextStacker.export.priorityOrdering`| `true`            | Sort exported files by 5-tier signal priority (manifests and code before docs).|
-| `aiContextStacker.export.skipLockfiles`   | `true`            | Skip generated dependency lockfiles during text context export.                |
-| `aiContextStacker.logLevel`               | `INFO`            | Output channel verbosity. Options: `DEBUG`, `INFO`, `WARN`, `ERROR`.           |
+| Setting                                        | Default           | Description                                                                     |
+| :--------------------------------------------- | :---------------- | :------------------------------------------------------------------------------ |
+| `aiContextStacker.autoReveal`                  | `true`            | Automatically reveal and select the active editor file in Staged Files.         |
+| `aiContextStacker.copyMode`                    | `text`            | Default copy format: `text` (plain text) or `txtFile` (unique temp `.txt`).     |
+| `aiContextStacker.tempClipboardRetentionHours` | `24`              | Hours to keep temporary `.txt` clipboard files before automatic cleanup.        |
+| `aiContextStacker.enableTokenEstimation`       | `true`            | Estimate token counts for staged files. Disable to skip reading contents.       |
+| `aiContextStacker.storageMode`                 | `workspaceState`  | Persist tracks in `workspaceState` or `.vscode/stackr.json` (`workspaceFile`).  |
+| `aiContextStacker.sortOrder`                   | `name`            | Sort staged items by `name` or `tokensDesc` (pinned items stay first).          |
+| `aiContextStacker.excludes`                    | `[]`              | Glob patterns to exclude from file operations.                                  |
+| `aiContextStacker.defaultExcludes`             | Built-in globs    | Base exclude patterns (`node_modules`, `.git`, `dist`, lock files, etc.).       |
+| `aiContextStacker.largeFileThreshold`          | `5000`            | Token count for the amber warning. Red at 2x this value.                        |
+| `aiContextStacker.showTreeMap`                 | `true`            | Include the ASCII directory tree in copied output.                              |
+| `aiContextStacker.showTreeMapHeader`           | `true`            | Show the header above the tree map.                                             |
+| `aiContextStacker.treeMapText`                 | `# Context Map`   | Custom header text for the tree map.                                            |
+| `aiContextStacker.includeFileContents`         | `true`            | Include file contents in copied output.                                         |
+| `aiContextStacker.showFileContentsHeader`      | `true`            | Show the header above file contents.                                            |
+| `aiContextStacker.fileContentsText`            | `# File Contents` | Custom header text for file contents.                                           |
+| `aiContextStacker.export.maxChunkBytes`        | `140000`          | Max UTF-8 bytes per exported text chunk (`0` for a single unbounded file).      |
+| `aiContextStacker.export.excludePatterns`      | `[]`              | Additional glob patterns excluded from text context exports.                    |
+| `aiContextStacker.export.priorityOrdering`     | `true`            | Sort exported files by 5-tier signal priority (manifests and code before docs). |
+| `aiContextStacker.export.skipLockfiles`        | `true`            | Skip generated dependency lockfiles during text context export.                 |
+| `aiContextStacker.logLevel`                    | `INFO`            | Output channel verbosity. Options: `DEBUG`, `INFO`, `WARN`, `ERROR`.            |
 
 ## Known limitations
 
@@ -134,6 +141,7 @@ All settings are prefixed with `aiContextStacker` in `settings.json`.
 - Files over 5MB are excluded from context
 - Token counts are approximate and may differ from model-specific tokenizers
 - Binary files are skipped automatically
+- OS file clipboard (`Copy as .txt File`) requires a local desktop session (Windows PowerShell, macOS `osascript`, or Linux `wl-copy` / `xclip`); in headless remote sessions Stackr saves the `.txt` file and offers fallback actions to copy plain text or reveal the file
 
 ## Support
 

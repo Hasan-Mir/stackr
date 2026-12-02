@@ -37,9 +37,9 @@ export class ServiceRegistry implements vscode.Disposable {
     this.hydrationService = new HydrationService(this.persistenceService)
     this.ignoreManager = new IgnoreManager()
     this.contextKeyService = new ContextKeyService()
-    this.contextKeyService.updateSkipLockfiles(
-      vscode.workspace.getConfiguration('aiContextStacker').get<boolean>('export.skipLockfiles', true),
-    )
+    const initialConfig = vscode.workspace.getConfiguration('aiContextStacker')
+    this.contextKeyService.updateSkipLockfiles(initialConfig.get<boolean>('export.skipLockfiles', true))
+    this.contextKeyService.updateCopyAsTxtFileMode(initialConfig.get<string>('copyMode', 'text') === 'txtFile')
     this.treeBuilder = new TreeBuilder()
 
     this.trackManager = new TrackManager(context, this.persistenceService, this.hydrationService)
@@ -124,6 +124,16 @@ export class ServiceRegistry implements vscode.Disposable {
       const config = vscode.workspace.getConfiguration('aiContextStacker')
       const level = config.get<LogLevel>('logLevel') || 'INFO'
       Logger.setLevel(level)
+    }
+
+    if (e.affectsConfiguration('aiContextStacker.export.skipLockfiles')) {
+      const config = vscode.workspace.getConfiguration('aiContextStacker')
+      this.contextKeyService.updateSkipLockfiles(config.get<boolean>('export.skipLockfiles', true))
+    }
+
+    if (e.affectsConfiguration('aiContextStacker.copyMode')) {
+      const config = vscode.workspace.getConfiguration('aiContextStacker')
+      this.contextKeyService.updateCopyAsTxtFileMode(config.get<string>('copyMode', 'text') === 'txtFile')
     }
   }
 }

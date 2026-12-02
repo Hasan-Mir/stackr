@@ -14,7 +14,10 @@
   <body>
     <div class="header">
       <h2>Staged Content</h2>
-      <button id="copy-btn" type="button">Copy to Clipboard</button>
+      <div class="header-actions">
+        <button id="copy-txt-btn" class="secondary" type="button">Copy as .txt File</button>
+        <button id="copy-btn" type="button">Copy to Clipboard</button>
+      </div>
     </div>
     <div class="content-wrapper">
       <pre id="content">{{content}}</pre>
@@ -24,6 +27,7 @@
       ;(function () {
         let vscode
         const btn = document.getElementById('copy-btn')
+        const txtBtn = document.getElementById('copy-txt-btn')
         const pre = document.getElementById('content')
 
         try {
@@ -36,33 +40,68 @@
           return
         }
 
-        if (!btn || !pre) {
+        if (!btn || !txtBtn || !pre) {
           return
         }
 
         if (!pre.textContent.trim()) {
           btn.classList.add('hidden')
+          txtBtn.classList.add('hidden')
           pre.textContent = 'No files staged. Add files to see a preview.'
           pre.classList.add('placeholder')
           return
         }
 
-        btn.addEventListener('click', () => {
-          const text = pre.textContent
+        const buttonConfig = {
+          copy: { button: btn, originalText: btn.textContent, pendingText: 'Copying...', feedbackText: 'Copied!' },
+          copyAsTxtFile: {
+            button: txtBtn,
+            originalText: txtBtn.textContent,
+            pendingText: 'Copying .txt...',
+            feedbackText: 'Copied .txt!',
+          },
+        }
+        const resetTimers = {}
 
-          if (!text) return
+        function bindCopyButton(command) {
+          const entry = buttonConfig[command]
+          entry.button.addEventListener('click', () => {
+            const text = pre.textContent
 
-          vscode.postMessage({ command: 'copy', text: text })
+            if (!text) return
 
-          const originalText = btn.textContent
-          btn.textContent = 'Copied!'
-          btn.disabled = true
+            if (resetTimers[command]) {
+              clearTimeout(resetTimers[command])
+              delete resetTimers[command]
+            }
 
-          setTimeout(() => {
-            btn.textContent = originalText
-            btn.disabled = false
-          }, 2000)
+            entry.button.textContent = entry.pendingText
+            entry.button.disabled = true
+            vscode.postMessage({ command: command, text: text })
+          })
+        }
+
+        window.addEventListener('message', (event) => {
+          const msg = event.data
+          if (!msg || msg.command !== 'copyResult') return
+          const entry = buttonConfig[msg.sourceCommand]
+          if (!entry) return
+
+          if (msg.success) {
+            entry.button.textContent = entry.feedbackText
+            resetTimers[msg.sourceCommand] = setTimeout(() => {
+              entry.button.textContent = entry.originalText
+              entry.button.disabled = false
+              delete resetTimers[msg.sourceCommand]
+            }, 2000)
+          } else {
+            entry.button.textContent = entry.originalText
+            entry.button.disabled = false
+          }
         })
+
+        bindCopyButton('copy')
+        bindCopyButton('copyAsTxtFile')
       })()
     </script>
   </body>

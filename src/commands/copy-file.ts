@@ -5,6 +5,7 @@ import { StackTreeItem, StagedFile } from '../models'
 import { StackProvider } from '../providers'
 import { ClipboardOps, Logger, SelectionResolver } from '../utils'
 import { resolveTargets } from './add-file-context-menu'
+import { generateContext } from './copy-all'
 import { Command, CommandDependencies } from './types'
 
 export function getCopyFileCommands(deps: CommandDependencies): Command[] {
@@ -15,9 +16,19 @@ export function getCopyFileCommands(deps: CommandDependencies): Command[] {
       id: 'aiContextStacker.copyFile',
       execute: async (item?: StackTreeItem, nodes?: StackTreeItem[]) => {
         try {
-          await executeStackCopy(item, nodes, stackProvider, filesView)
+          await executeStackCopy(item, nodes, stackProvider, filesView, ClipboardOps.getDefaultCopyMode() === 'txtFile')
         } catch (error) {
           Logger.error('Copy failed', error, true)
+        }
+      },
+    },
+    {
+      id: 'aiContextStacker.copyFileAsTxtFile',
+      execute: async (item?: StackTreeItem, nodes?: StackTreeItem[]) => {
+        try {
+          await executeStackCopy(item, nodes, stackProvider, filesView, true)
+        } catch (error) {
+          Logger.error('Copy as .txt file failed', error, true)
         }
       },
     },
@@ -39,6 +50,7 @@ async function executeStackCopy(
   nodes: StackTreeItem[] | undefined,
   provider: StackProvider,
   view: vscode.TreeView<StackTreeItem>,
+  asTxtFile: boolean,
 ): Promise<void> {
   const files = SelectionResolver.resolve(item, nodes, view, provider)
 
@@ -48,13 +60,24 @@ async function executeStackCopy(
   }
 
   const label = SelectionResolver.getFeedbackLabel(files, provider.getFiles().length)
+  const trackName = provider.getActiveTrackName()
 
-  await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: 'Copying files...' },
-    async () => await ClipboardOps.copy(files, label),
+  const copied = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: asTxtFile ? 'Building .txt file...' : 'Copying files...',
+    },
+    async () => {
+      if (asTxtFile) {
+        return Boolean(await ClipboardOps.copyFilesAsTxtFile(files, { label, trackName }))
+      }
+      return await ClipboardOps.copy(files, label)
+    },
   )
 
-  checkImplicitSelection(item, nodes, view)
+  if (copied) {
+    checkImplicitSelection(item, nodes, view)
+  }
 }
 
 async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscode.Uri[]): Promise<void> {
@@ -108,6 +131,10 @@ async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscod
         processedCount++
       }
 
+      if (token.isCancellationRequested) {
+        return
+      }
+
       if (collectedFiles.length === 0) {
         vscode.window.showWarningMessage('No files found to copy.')
         return
@@ -115,7 +142,18 @@ async function executeExplorerCopy(clickedUri?: vscode.Uri, selectedUris?: vscod
 
       progress.report({ message: `Formatting ${collectedFiles.length} files...` })
 
-      await ClipboardOps.copy(collectedFiles, `${collectedFiles.length} files from Explorer`)
+      const content = await generateContext(collectedFiles, token)
+      if (content === undefined || token.isCancellationRequested) {
+        return
+      }
+
+      const label = `${collectedFiles.length} files from Explorer`
+      if (ClipboardOps.getDefaultCopyMode() === 'txtFile') {
+        const stem = targets.length === 1 ? path.basename(targets[0].fsPath) : 'explorer-selection'
+        await ClipboardOps.copyAsTxtFile(content, { label, trackName: stem })
+      } else {
+        await ClipboardOps.copyText(content, label)
+      }
     },
   )
 }
